@@ -6,7 +6,7 @@ Safariで再生する英語ウェビナーを、日本語字幕と日本語音�
 
 Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 
-1. [インストーラ RTranslate-v0.4.11-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.11/RTranslate-v0.4.11-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
+1. [インストーラ RTranslate-v0.4.12-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.12/RTranslate-v0.4.12-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
 
    <strong>注：個人開発版（未公証・仮署名）のため、初回はmacOSでこのインストーラを個別に許可する操作と、Safariの開発版拡張の許可が必要です。[スクリーンショット付きインストール手順](docs/INSTALL.md)を参照してください。</strong>
 
@@ -18,6 +18,11 @@ Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 更新通知後も完成済みのPKGで更新します。ワンクリック自動更新は未実装です。モデル・履歴・設定は引き継ぎます。起動中のR翻訳へはインストーラが通常終了を要求し、終了できなければ更新を中止します。[アップデートの手順](docs/INSTALL.md#アップデートするとき)も確認してください。
 
 旧名「Webinar Nihongo」からの更新では、同じアプリと確認できた旧版だけを復旧用に退避します。モデル・履歴・設定の保存場所は変わりません。
+
+## v0.4.12の変更
+
+- 先読み字幕の折り返しを見直し、1行に収まらない続きが2行目に表示されるようにしました。
+- 字幕と読み上げの区切りは句点・読点などを優先します。適切な位置に句読点がなければ文節の切れ目を選びます。
 
 ## v0.4.11の変更
 

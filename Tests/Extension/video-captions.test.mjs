@@ -16,6 +16,10 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   const root = {adoptedStyleSheets:[]};
   const selectedVideo = {
     getRootNode: () => root,
+    ownerDocument: {createElement: () => ({getContext: () => ({
+      measureText: text => ({width: Array.from(text).length * 100})
+    })})},
+    getBoundingClientRect: () => ({width: 1280, height: 720}),
     tagName: 'VIDEO', currentTime: 5,
     addTextTrack(kind, label, language) {
       assert.equal(kind, 'subtitles');
@@ -43,7 +47,7 @@ test('Japanese cues are ready before playback and removed when the capture ends'
 
   const stop = context.__rTranslateVideoCaptionsV2(selectedVideo, 'capture');
   assert.equal(track.mode, 'showing');
-  assert.match(root.adoptedStyleSheets[0].text, /video::cue\(#rtranslate-caption\) \{ line-height: 0\.95; white-space: pre; \}/);
+  assert.match(root.adoptedStyleSheets[0].text, /video::cue\(#rtranslate-caption\) \{ line-height: 0\.95; white-space: pre-line; \}/);
   assert.match(root.adoptedStyleSheets[0].text, /video::cue\(\.rtranslate-caption\) \{ font-size: 0\.6em; \}/);
   resolveReply({ok:true, historySession:'live', cursor:2, rows:[
     {mediaStart:12, mediaEnd:12.5, japanese:'最初の字幕 <A>'},
@@ -69,6 +73,18 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   await updateSpeech(true, '準備済みの後半');
   assert.equal(cues.length, 1);
   assert.match(cues[0].text, /準備済みの後半/);
+  const longCaptions = [
+    'その結果、集計表にはサンプル環境で実行した操作が正確に反映されなくなっているという状態が続いています。',
+    'さて、品質管理の手順を数年かけて改善するため、担当部署では新しい作業票を共通サービスとして導入しました。',
+    'また、記録をすぐに参照できるようになり、別チームでも現在の手順と判断に必要な資料を把握できるようになりました。',
+    'いいですね。ただ、組織全体で承認手順を改善するためには、まだ数か月にわたり取り組むべき課題があります。'
+  ];
+  for (const text of longCaptions) {
+    await updateSpeech(true, text);
+    const caption = cues[0].text.replace(/<[^>]*>/g, '');
+    assert.equal(caption.split('\n').length, 2);
+    assert.equal(caption.replace('\n', ''), text);
+  }
   await updateSpeech(false, '');
   assert.equal(cues.length, 2);
   const pending = poll();

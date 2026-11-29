@@ -45,6 +45,18 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
             XCTAssertTrue(pages.allSatisfy { $0.count >= 14 })
             XCTAssertTrue(pages.allSatisfy { $0.reduce(0) { $0 + ($1.isASCII ? 1 : 2) } <= 106 })
         }
+        let payment = "追加の日程を予約すると、作業一覧に登録されます。おそらくその予約にはすでに追加料金を支払っているはずで、まもなく確認の通知が届きます。"
+        let validation = "しかし、記録システムの設定を見直す作業において、それらの変更内容が妥当かどうかを検証・確認することは、資料の有無に大きく左右されます。"
+        let report = "その結果、集計表にはサンプル環境で実行した操作が正確に反映されなくなっているという状態が続いています。"
+        let noPunctuation = "今回の手続きで追加料金を支払っているはずでまもなく確認の通知が届きますので結果を管理者に伝えてください。"
+        XCTAssertEqual(CaptionPages.split(payment).first, "追加の日程を予約すると、作業一覧に登録されます。")
+        XCTAssertTrue(CaptionPages.split(validation).first?.hasSuffix("において、") == true)
+        for paragraph in [payment, validation, report, noPunctuation] {
+            let pages = CaptionPages.split(paragraph)
+            XCTAssertEqual(pages.joined(), paragraph)
+            XCTAssertTrue(pages.allSatisfy { $0.reduce(0) { $0 + ($1.isASCII ? 1 : 2) } <= 106 })
+            XCTAssertFalse(pages.dropFirst().contains { $0.hasPrefix("はず") || $0.hasPrefix("ことは") || $0.hasPrefix("という") })
+        }
         var watchdog = BrowserInputWatchdog(now: 0)
         watchdog.packet(at: 2)
         watchdog.heartbeat(paused: false, at: 26)

@@ -6,7 +6,7 @@
   const captionID = 'rtranslate-caption';
   // Safari lays out the line box using the cue itself, independently of the smaller text span.
   const cueStyle = `
-    video::cue(#${captionID}) { line-height: 0.95; white-space: pre; }
+    video::cue(#${captionID}) { line-height: 0.95; white-space: pre-line; }
     video::cue(.${captionID}) { font-size: 0.6em; }
   `;
 
@@ -43,14 +43,10 @@
     function layout(text) {
       text = text.replace(/\s+/gu, ' ').trim();
       if (!measure) return text;
-      // Match the base cue font (5% of the short edge × our 0.6 scale).
-      const box = media.getBoundingClientRect();
-      const shortEdge = Math.min(box.width, box.height);
-      if (!shortEdge) return text;
+      // The visible video and the actual caption font may differ from the CSS box.
+      // Break earlier, and leave Safari's wrapping enabled as a fallback.
       measure.font = '100px sans-serif';
-      const limit = (box.width / (shortEdge * .03)) * 91;
-      const width = measure.measureText(text).width;
-      if (width <= limit) return text;
+      if (measure.measureText(text).width <= 2750) return text;
       const characters = Array.from(text);
       const words = segmenter
         ? new Set(Array.from(segmenter.segment(text), token => token.index))
