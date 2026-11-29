@@ -1,5 +1,5 @@
 (() => {
-  if (typeof globalThis.__rTranslateCaptureControlV3==='function') return;
+  if (typeof globalThis.__rTranslateCaptureControlV4==='function') return;
   const api=globalThis.browser || globalThis.chrome;
   const graphs=new WeakMap(); let current=null, pendingActivation=null, pendingSession=null, preparingSession=null, generation=0;
   function stop() {
@@ -116,9 +116,12 @@
       try{
         while(run.queue.length&&!run.stopped){
           const packet=run.queue[0];let response;
-          for(let attempt=0;attempt<2;attempt++){
-            try{response=await api.runtime.sendMessage({type:'pcm',session:run.session,...packet});if(response?.ok)break;}catch{}
+          const attempts=lookahead?7:2;
+          for(let attempt=0;attempt<attempts&&!run.stopped;attempt++){
+            try{response=await api.runtime.sendMessage({type:'pcm',session:run.session,...packet});if(response?.ok||(response?.error&&!response.retryable))break;}catch{}
+            if(lookahead&&attempt+1<attempts)await new Promise(resolve=>setTimeout(resolve,Math.min(1600,200*2**attempt)));
           }
+          if(run.stopped)return;
           if(!response?.ok)throw new Error(response?.error || '音声をMacへ送れませんでした。');
           run.queue.shift();
         }
@@ -144,7 +147,7 @@
     return run;
   }
   function monitorPlayback(run,media,lookahead=false) {
-    let sending=false, pending=false, serial=0, waiting=false;
+    let sending=false, pending=false, serial=0, waiting=false, lastBeat=-Infinity;
     async function beat(){
       if(run.stopped)return;
       if(sending){pending=true;return;}
@@ -152,8 +155,9 @@
       try{
         const paused=Boolean(media.paused||media.ended||(lookahead&&(media.seeking||waiting||media.readyState<3)));
         const clock=lookahead?{serial:serial++,position:media.currentTime}:undefined;
+        if(lookahead)lastBeat=performance.now();
         const reply=await api.runtime.sendMessage({type:'captureHeartbeat',session:run.session,paused,...(clock?{clock}:{})});
-        if(!reply?.ok&&!run.stopped)run.fail(reply?.error || 'タブとの接続を確認できませんでした。');
+        if(reply?.ok===false&&reply.error&&!reply.retryable&&!run.stopped)run.fail(reply.error);
       }catch{
         // PCM can still be arriving during a brief messaging interruption.
       }finally{
@@ -163,6 +167,9 @@
     }
     const handlers=new Map(['play','pause','ended'].map(name=>[name,beat]));
     if(lookahead){
+      handlers.set('timeupdate',()=>{
+        if(performance.now()-lastBeat>=450)void beat();
+      });
       handlers.set('waiting',()=>{waiting=true;void beat();});
       handlers.set('playing',()=>{waiting=false;void beat();});
       handlers.set('seeking',()=>{waiting=true;void beat();});
@@ -184,11 +191,11 @@
       monitorPlayback(run,media,lookahead);
       const {createHLSCapture}=await import(api.runtime.getURL('hls-decoder.mjs'));
       if(token!==generation)throw new Error('音声取得を取り消しました');
-      const capture=await createHLSCapture({media,url:sourceURL.href,Hls:globalThis.Hls,onBlock:run.pushPCM,onError:run.fail,lookahead:lookahead?25:0,canAcceptAudio:lookahead?run.canAcceptAudio:undefined,isActive:()=>token===generation&&!run.stopped});
+      const capture=await createHLSCapture({media,url:sourceURL.href,Hls:globalThis.Hls,onBlock:run.pushPCM,onError:run.fail,lookahead:lookahead?([25,60,120].includes(request.aheadSeconds)?request.aheadSeconds:60):0,canAcceptAudio:lookahead?run.canAcceptAudio:undefined,isActive:()=>token===generation&&!run.stopped});
       if(token!==generation){capture.stop();throw new Error('音声取得を取り消しました');}
       run.capture=capture;
       if(lookahead&&request.captions){
-        run.stopCaptions=globalThis.__rTranslateVideoCaptions?.(media,request.session);
+        run.stopCaptions=globalThis.__rTranslateVideoCaptionsV2?.(media,request.session);
       }
       return {ok:true};
     }
@@ -237,7 +244,7 @@
     graph.source.connect(processor);processor.connect(graph.context.destination);
     return {ok:true};
   }
-  globalThis.__rTranslateCaptureControlV3=request=>{
+  globalThis.__rTranslateCaptureControlV4=request=>{
     if(request.type==='captureStart') {
       // Acknowledge synchronously in the selected frame. Audio readiness may
       // require a page click and is reported separately for this session.

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
 
-for (const lookahead of [0,25]) test(
-  lookahead ? 'HLS can release bounded audio in advance while paused and stop immediately on seek'
+for (const lookahead of [0,25,60,120]) test(
+  lookahead ? `HLS can release ${lookahead}s in advance while paused and stop immediately on seek`
     : 'HLS keeps pace when the browser coalesces the capture timer into one-second callbacks',
   async () => {
   let milliseconds = 0;
@@ -62,33 +62,39 @@ for (const lookahead of [0,25]) test(
     onError: message => { failure = message; }
   });
   file.onReady({audioTracks:[{id:1,codec:'mp4a.40.2',audio:{sample_rate:16000,channel_count:1}}]});
-  for (let second = 0; second < 35; second++) {
-    decoderOutput({timestamp:second * 1e6, sampleRate:16000, numberOfFrames:16000, numberOfChannels:1,
-                   copyTo: samples => samples.fill(0.25), close(){}});
-  }
+  const feed = second => decoderOutput({
+    timestamp:second * 1e6, sampleRate:16000, numberOfFrames:16000, numberOfChannels:1,
+    copyTo: samples => samples.fill(0.25), close(){}
+  });
+  for (let second = 0; second < 4; second++) feed(second);
   const control = await session;
   if (lookahead) {
     accepting = false;
     milliseconds = 1000; pump();
     assert.equal(capturedFrames, 0);
     accepting = true;
-    for (let second = 2; second <= 16; second++) {
+    const threshold = Math.ceil(lookahead / 2) + 1;
+    for (let second = 2; second <= threshold + 2; second++) {
+      if (second <= threshold) {
+        feed(second * 2); feed(second * 2 + 1);
+      }
       milliseconds = second * 1000;
       pump();
     }
     assert.equal(firstStart, 0);
     assert.equal(media.currentTime, 0);
-    assert.equal(capturedFrames, 400000);
+    assert.equal(capturedFrames, lookahead * 16000);
     callbacks.get('seeking')();
     assert.match(failure, /再生位置が変わりました/);
-    milliseconds=17000; pump();
-    assert.equal(capturedFrames,400000);
+    milliseconds=(threshold + 4)*1000; pump();
+    assert.equal(capturedFrames,lookahead * 16000);
     assert.equal(callbacks.has('timeupdate'), false);
     return;
   }
   for (let second = 1; second <= 10; second++) {
     milliseconds = second * 1000;
     media.currentTime = second;
+    if (second + 3 >= 4) feed(second + 3);
     pump();
   }
   assert.equal(capturedFrames, 160000);

@@ -39,6 +39,10 @@ final class AppModel: ObservableObject {
     private var browserSequence = 0
     private var browserLookahead = false
     private var browserMediaStart: Double?
+    private var inputLead: Double? {
+        guard let start = browserMediaStart, let position = browserVideoPosition else { return nil }
+        return start + Double(browserSequence) * 0.5 - position
+    }
     private var browserClock = BrowserPlaybackClock()
     @Published private var browserVideoPosition: Double?
 
@@ -160,7 +164,7 @@ final class AppModel: ObservableObject {
             else if self.activeSpeechID == id { self.activeSpeechID = nil }
             if let time {
                 if manual { self.lines[index].replayedAt = time }
-                else { self.lines[index].speechAt = time }
+                else if self.lines[index].speechAt == nil { self.lines[index].speechAt = time }
                 if !manual, let start = self.lines[index].mediaStart, let position = self.browserVideoPosition {
                     self.writeMeasurement("video_speech_started", ["mediaStart": start, "videoPosition": position,
                                                                   "lateBy": position - start])
@@ -182,7 +186,7 @@ final class AppModel: ObservableObject {
             if self.pageReading && !self.voice.enabled { self.finishPage("読み上げを停止しました。") }
             if self.browserLookahead && self.running { self.updateBrowserPlayback(at: ProcessInfo.processInfo.systemUptime) }
             self.voice.updateLag()
-            if self.running, self.browserAudio != nil, self.browserWatchdog.timedOut(at: ProcessInfo.processInfo.systemUptime) {
+            if self.running, self.browserAudio != nil, self.browserWatchdog.timedOut(at: ProcessInfo.processInfo.systemUptime, lookahead: self.browserLookahead, bufferedAhead: self.inputLead ?? 0) {
                 self.stop(reason: "タブからの音声転送が止まったため停止しました")
             }
             let thermal = ProcessInfo.processInfo.thermalState.rawValue
@@ -449,7 +453,8 @@ final class AppModel: ObservableObject {
                     if BrowserPlaybackClock.isDue(mediaStart, at: browserVideoPosition) { subtitle = japanese }
                     logLine("japanese", lines[index])
                     pending.removeFirst(); pendingCount = pending.count
-                    voice.enqueue(id: id, text: japanese, mediaStart: mediaStart)
+                    let passages = mediaStart == nil ? [japanese] : CaptionPages.split(japanese)
+                    if !passages.isEmpty { voice.enqueue(id: id, passages: passages, mediaStart: mediaStart) }
                 } catch {
                     guard generation == token, !Task.isCancelled else { return }
                     lines[index].note = "翻訳失敗：\(error.localizedDescription)"
@@ -822,7 +827,7 @@ final class AppModel: ObservableObject {
                 }
                 voice.enabled = true
                 busy = true; generation = UUID(); let token = generation
-                gate = FinalRangeGate(); assembler = ListeningAssembler(); pending = []; pendingCount = 0; partial = ""; bufferingEnglish = false
+                gate = FinalRangeGate(); assembler = browserLookahead ? ListeningAssembler(maximumWait: 10, preferredMaximumWords: 42) : ListeningAssembler(); pending = []; pendingCount = 0; partial = ""; bufferingEnglish = false
                 if !localWorker.ready, !localWorker.state.contains("読み込み中"),
                    let root = BundledModels.resolve("plamo-3-translate-0.8b-MLX-4bit", marker: "config.json", savedKey: "plamoModelRoot", overrideKey: "plamoExternalModel") {
                     localWorker.load(model: root)
@@ -904,7 +909,12 @@ final class AppModel: ObservableObject {
                 browserSequence += 1; browserWatchdog.packet(at: ProcessInfo.processInfo.systemUptime)
                 browserAudio.consumePCM16(data)
                 return ["ok": true]
-            case "timeline": return timelineResponse(request)
+            case "timeline":
+                var result = timelineResponse(request)
+                if request["captions"] as? Bool == true {
+                    result["captionSpeech"] = voice.spokenText ?? ""
+                }
+                return result
             default: throw AppError.message("未対応の操作です")
             }
         } catch { return ["ok": false, "error": error.localizedDescription] }
@@ -925,6 +935,7 @@ final class AppModel: ObservableObject {
                                        "receivedAt": line.createdAt?.timeIntervalSince1970 ?? 0]
             if let time = line.mediaStart { row["mediaStart"] = time }
             if let time = line.mediaEnd { row["mediaEnd"] = time }
+            if request["captions"] as? Bool == true, let japanese = line.japanese { row["captionPages"] = CaptionPages.split(japanese) }
             return row
         }
         result["cursor"] = cursor + page.count; result["historySession"] = current
@@ -942,9 +953,7 @@ final class AppModel: ObservableObject {
          "paused": browserWatchdog.paused, "message": status]
         if browserLookahead {
             result["speechLag"] = voice.lag
-            if let start = browserMediaStart, let position = browserVideoPosition {
-                result["inputLead"] = start + Double(browserSequence) * 0.5 - position
-            }
+            if let inputLead { result["inputLead"] = inputLead }
         }
         return result
     }

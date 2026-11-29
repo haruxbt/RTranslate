@@ -11,8 +11,11 @@ public struct BrowserInputWatchdog {
         if paused && !next { lastPacket = now }
         paused = next; lastHeartbeat = now
     }
-    public func timedOut(at now: Double) -> Bool {
-        if paused { return now - max(lastHeartbeat ?? lastPacket, lastPacket) > 12 }
-        return now - lastPacket > (receivedPacket ? 12 : 90)
+    public func timedOut(at now: Double, lookahead: Bool = false, bufferedAhead: Double = 0) -> Bool {
+        let grace: Double = lookahead ? 30 : 12
+        let lastActivity = max(lastHeartbeat ?? lastPacket, lastPacket)
+        if paused { return now - lastActivity > grace }
+        if lookahead, bufferedAhead > 5, now - lastActivity <= grace { return false }
+        return now - lastPacket > (receivedPacket ? grace : 90)
     }
 }

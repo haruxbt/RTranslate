@@ -30,7 +30,7 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
     @Published var previewStatus = ""
     let voicevox = VoicevoxService()
     var japaneseVoices: [AVSpeechSynthesisVoice] { AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("ja") } }
-    private struct Job { let id: UUID; let text: String; let enqueuedAt: Double; let manual: Bool; let mediaStart: Double? }
+    private struct Job { let id: UUID; let clipID: UUID; let text: String; let enqueuedAt: Double; let manual: Bool; let mediaStart: Double? }
     private let synthesizer = AVSpeechSynthesizer()
     private let previewSynthesizer = AVSpeechSynthesizer()
     private var player: AVAudioPlayer?
@@ -40,9 +40,10 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
     private var current: Job?
     private var currentUtterance: AVSpeechUtterance?
     private var synthesisTask: Task<Void, Never>?
-    private lazy var audioBuffer = SpeechAudioBuffer { [voicevox] request in
+    private lazy var audioBuffer = SpeechAudioBuffer(limit: 16) { [voicevox] request in
         try await voicevox.synthesize(request.text, speaker: request.speaker, speed: request.speed, pronunciations: request.pronunciations)
     }
+    var spokenText: String? { announcedPlayback ? current?.text : nil }
     var preparedCount: Int { audioBuffer.preparedCount }
     var preparedBytes: Int { audioBuffer.preparedBytes }
     private var accelerated = false
@@ -54,7 +55,7 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
     var localSpeech: (String, Int) -> (text: String, pronunciations: [SpeechPronunciation]) = { text, _ in (text, []) }
     private func request(for job: Job, speed: Double) -> SpeechAudioRequest {
         let speech = localSpeech(job.text, speakerID)
-        return SpeechAudioRequest(id: job.id, text: speech.text, speaker: speakerID, speed: speed,
+        return SpeechAudioRequest(id: job.clipID, text: speech.text, speaker: speakerID, speed: speed,
                                   pronunciations: speech.pronunciations)
     }
     func invalidatePrefetch() { audioBuffer.invalidateAhead(); prefetchNext() }
@@ -103,8 +104,12 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
         }
     }
     func enqueue(id: UUID, text: String, manual: Bool = false, mediaStart: Double? = nil) {
+        enqueue(id: id, passages: [text], manual: manual, mediaStart: mediaStart)
+    }
+    func enqueue(id: UUID, passages: [String], manual: Bool = false, mediaStart: Double? = nil) {
         guard enabled else { onState?(id, "読み上げOFF・履歴に保存", nil, manual); return }
-        queue.append(Job(id: id, text: text, enqueuedAt: ProcessInfo.processInfo.systemUptime, manual: manual, mediaStart: mediaStart))
+        let now = ProcessInfo.processInfo.systemUptime
+        queue += passages.map { Job(id: id, clipID: UUID(), text: $0, enqueuedAt: now, manual: manual, mediaStart: mediaStart) }
         waiting = queue.count
         if queue.count > 120 { onBacklogLimit?() }
         playNext()
@@ -201,7 +206,7 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
         let spoken = queue.map { speechText($0.text) }
         let durations = spoken.map { SpeechPacing.estimatedSeconds($0, base: speed) }
         var remaining = durations.reduce(0, +)
-        let requests = queue.prefix(5).enumerated().map { index, job in
+        let requests = queue.prefix(queue.first?.mediaStart == nil ? 5 : 16).enumerated().map { index, job in
             remaining -= durations[index]
             let pace = job.mediaStart == nil
                 ? SpeechPacing.speed(base: speed, queuedSeconds: remaining, automatic: autoSpeed, accelerated: &predictedAcceleration)
@@ -211,8 +216,10 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
         audioBuffer.updateAhead(requests)
     }
     private func finished() {
-        if let job = current { onState?(job.id, "読了", nil, job.manual) }
-        current = nil; currentUtterance = nil; player = nil; playNext()
+        if let job = current {
+            onState?(job.id, queue.first?.id == job.id ? "次の区切りを準備中" : "読了", nil, job.manual)
+        }
+        current = nil; currentUtterance = nil; player = nil; playNext(); prefetchNext()
     }
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
@@ -224,6 +231,7 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         Task { @MainActor in
             guard self.currentUtterance === utterance, let job = self.current else { return }
+            self.announcedPlayback = true
             self.onState?(job.id, "読み上げ中", ProcessInfo.processInfo.systemUptime, job.manual)
         }
     }

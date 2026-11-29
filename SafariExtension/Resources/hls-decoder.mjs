@@ -30,9 +30,9 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,isActive=(
     const error=new Error(message);rejectReady(error);if(wasReady)onError(message);
   }
   function seek(){fail('再生位置が変わりました。新しい位置で翻訳開始を押してください。');}
-  function play(){if(active)clone.play().catch(()=>fail('音声用の読み込みを再開できませんでした。'));}
+  function play(){if(active&&!stalled)clone.play().catch(()=>fail('音声用の読み込みを再開できませんでした。'));}
   function pause(){if(!lookahead){clone.pause();hls.stopLoad();stalled=true;}}
-  function speed(){clone.playbackRate=media.playbackRate;}
+  function speed(){clone.playbackRate=lookahead?2:media.playbackRate;}
   file.onError=()=>fail('HLS音声データを解析できませんでした。');
   file.onReady=info=>{
     const track=info.audioTracks[0];if(!track){fail('HLSの音声トラックが見つかりません。');return;}trackID=track.id;
@@ -96,7 +96,11 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,isActive=(
     if(!lookahead&&media.paused&&!clone.paused)clone.pause();
     const ahead=queuedFrames/rate;
     const mayLoad=lookahead>0||!media.paused;
-    if((ahead>(lookahead?30:15)||!mayLoad)&&!stalled){hls.stopLoad();stalled=true;}
+    if((ahead>(lookahead?30:15)||!mayLoad)&&!stalled){
+      hls.stopLoad();
+      if(lookahead)clone.pause();
+      stalled=true;
+    }
     else if(ahead<6&&mayLoad&&stalled){hls.startLoad(-1);clone.play().catch(()=>{});stalled=false;}
     // Safari can coalesce timers while playing behind another window. Budget
     // for actual elapsed time, with a ceiling for the bridge's packet queue.

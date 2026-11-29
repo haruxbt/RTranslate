@@ -6,7 +6,7 @@ Safariで再生する英語ウェビナーを、日本語字幕と日本語音�
 
 Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 
-1. [インストーラ RTranslate-v0.4.10-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.10/RTranslate-v0.4.10-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
+1. [インストーラ RTranslate-v0.4.11-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.11/RTranslate-v0.4.11-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
 
    <strong>注：個人開発版（未公証・仮署名）のため、初回はmacOSでこのインストーラを個別に許可する操作と、Safariの開発版拡張の許可が必要です。[スクリーンショット付きインストール手順](docs/INSTALL.md)を参照してください。</strong>
 
@@ -18,6 +18,13 @@ Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 更新通知後も完成済みのPKGで更新します。ワンクリック自動更新は未実装です。モデル・履歴・設定は引き継ぎます。起動中のR翻訳へはインストーラが通常終了を要求し、終了できなければ更新を中止します。[アップデートの手順](docs/INSTALL.md#アップデートするとき)も確認してください。
 
 旧名「Webinar Nihongo」からの更新では、同じアプリと確認できた旧版だけを復旧用に退避します。モデル・履歴・設定の保存場所は変わりません。
+
+## v0.4.11の変更
+
+- 先読みを使うとき、前後につながるまとまりで翻訳し、長い訳を字幕・読み上げ用に短く分けます。字幕は最大2行で、日本語音声の区切りに合わせて次に切り替わります。読み上げをオフにすると、字幕は動画時刻に沿って進みます。
+- Safari拡張の詳細設定で先読み上限を25秒、60秒（標準）、120秒（試験）から選べます。動画を一時停止したまま準備を進められます。合成済み音声は最大16区切り、上限24 MiBです。実際に準備できる量は動画と端末によって変わります。
+- 先読み中に短時間の通信途絶が起きた場合に再送します。先に取得した音声が残っている間は、短い入力途絶で停止しないようにしました。
+- Mac miniの合成英語を2倍で供給した試験では、60秒取得時点で6区切り、120秒取得時点で16区切りの日本語音声を準備しました。VOICEVOXは2スレッドで測定しました。実BrightTALKとMacBook Air上での背面再生・負荷は未確認です。
 
 ## v0.4.10の変更
 

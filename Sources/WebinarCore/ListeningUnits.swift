@@ -15,12 +15,22 @@ public struct ListeningAssembler {
     private var pending: ListeningUnit?
     private var lastFinalAt: Double = 0
     public let maximumWait: Double
-    public init(maximumWait: Double = 14) { self.maximumWait = maximumWait }
+    private let preferredMaximumWords: Int?
+    public init(maximumWait: Double = 14, preferredMaximumWords: Int? = nil) {
+        self.maximumWait = maximumWait
+        self.preferredMaximumWords = preferredMaximumWords
+    }
     public var snapshot: ListeningUnit? { pending }
     public mutating func append(_ text: String, audioEnd: Double?, mediaStart: Double? = nil, mediaEnd: Double? = nil, at now: Double) -> [ListeningUnit] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
         var output: [ListeningUnit] = []
+        if let maximum = preferredMaximumWords, let old = pending,
+           Self.wordCount(old.english) >= 14,
+           Self.wordCount(old.english) + Self.wordCount(text) > maximum,
+           Self.canStand(old.english), !Self.continuation(text) {
+            output += flush(reason: "発話の長さ")
+        }
         if let old = pending, Self.complete(old.english), Self.wordCount(old.english) >= 24, !Self.continuation(text) {
             output += flush(reason: "文境界")
         }

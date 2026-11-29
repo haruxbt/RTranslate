@@ -31,7 +31,26 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         checks.testGitHubReleaseUpdates()
         checks.testDictionaryRowEditing()
         checks.testPageReadingChunks()
-        print("PASS: 25 pipeline checks")
+        checks.testCaptionPages()
+        print("PASS: 26 pipeline checks")
+    }
+    func testCaptionPages() {
+        let sample = "したがって、AIによって、ITセキュリティの専門家を含め、あらゆるチームがより少ないリソースでより多くの成果を上げることが間違いなく可能になるでしょう。"
+        let longer = "さて、当社のサイバー脅威防御レポート調査において、長年および近年にわたって投げかけてきた質問の一つに、「特定の領域でITセキュリティ人材が不足しているか」というものがあります。長年のデータから、組織の80%が、例えばセキュリティアーキテクトといった特定の職務に適した熟練人材を確保できず、バックログを抱えているケースが少なくないことがわかっています。"
+        XCTAssertEqual(CaptionPages.split(sample).count, 2)
+        XCTAssertEqual(CaptionPages.split("はい。そうです。"), ["はい。そうです。"])
+        for paragraph in [sample, longer] {
+            let pages = CaptionPages.split(paragraph)
+            XCTAssertEqual(pages.joined(), paragraph)
+            XCTAssertTrue(pages.allSatisfy { $0.count >= 14 })
+            XCTAssertTrue(pages.allSatisfy { $0.reduce(0) { $0 + ($1.isASCII ? 1 : 2) } <= 106 })
+        }
+        var watchdog = BrowserInputWatchdog(now: 0)
+        watchdog.packet(at: 2)
+        watchdog.heartbeat(paused: false, at: 26)
+        XCTAssertFalse(watchdog.timedOut(at: 43, lookahead: true, bufferedAhead: 60))
+        XCTAssertTrue(watchdog.timedOut(at: 43, lookahead: true, bufferedAhead: 1))
+        XCTAssertTrue(watchdog.timedOut(at: 60, lookahead: true, bufferedAhead: 60))
     }
     func testPageReadingChunks() {
         let mixed = "OAuthを使います。 Confirm the grant before a review. 手順を確認します。"

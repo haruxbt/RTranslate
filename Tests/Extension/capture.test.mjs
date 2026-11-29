@@ -3,7 +3,7 @@ const source=await fs.readFile(new URL('../../SafariExtension/Resources/capture.
 const discoverySource=await fs.readFile(new URL('../../SafariExtension/Resources/media-discovery.js',import.meta.url),'utf8');
 const workletSource=await fs.readFile(new URL('../../SafariExtension/Resources/audio-worklet.js',import.meta.url),'utf8');
 function fixture(src='https://example.test/video.mp4',failModule=false,needsGesture=false,options={}){
- let held=true,releaseAck;
+ let held=true,releaseAck,pcmAttempts=0;
  const contexts=[],packets=[],modules=new Map(),timers=new Set();const events=new Map(),fetches=[];let cors=null;
  const media={currentSrc:src,currentTime:17,paused:true,loadCount:0,mediaKeys:options.protected?{}:null,
   getAttribute:()=>cors,setAttribute:(_key,value)=>{cors=value;},removeAttribute:()=>{cors=null;},
@@ -33,8 +33,8 @@ function fixture(src='https://example.test/video.mp4',failModule=false,needsGest
  }
  const shadow={querySelectorAll:selector=>selector==='video,audio'?[media]:[]};
  const context=vm.createContext({AudioContext,AudioWorkletNode,URL:ModuleURL,Blob:ModuleBlob,location:{href:'https://example.test/',origin:'https://example.test'},document:{querySelectorAll:selector=>options.shadow?(selector==='video,audio'?[]:[{shadowRoot:shadow}]):(selector==='video,audio'?[media]:[]),createElement:element,documentElement:{append(){}}},
-  browser:{runtime:{getURL:path=>'safari-web-extension://test/'+path,sendMessage:async packet=>{packets.push(packet);if(packet.type==='pcm'&&options.holdPCM&&held)await new Promise(resolve=>{releaseAck=resolve;});return {ok:true};}}},
-  setTimeout,clearTimeout,setInterval:fn=>{timers.add(fn);return fn;},clearInterval:fn=>timers.delete(fn),AbortController,fetch:async(url,request)=>{fetches.push(request);if(!options.corsAllowed)throw Error('CORS denied');return {ok:true,type:'cors'};},addEventListener(){},btoa:value=>Buffer.from(value,'binary').toString('base64'),Float32Array,Uint8Array,DataView,console});
+  browser:{runtime:{getURL:path=>'safari-web-extension://test/'+path,sendMessage:async packet=>{packets.push(packet);if(packet.type==='pcm'&&options.retryPCM&&++pcmAttempts===1)return {ok:false,retryable:true,error:'native temporarily unavailable'};if(packet.type==='pcm'&&options.holdPCM&&held)await new Promise(resolve=>{releaseAck=resolve;});return {ok:true};}}},
+  performance,setTimeout,clearTimeout,setInterval:fn=>{timers.add(fn);return fn;},clearInterval:fn=>timers.delete(fn),AbortController,fetch:async(url,request)=>{fetches.push(request);if(!options.corsAllowed)throw Error('CORS denied');return {ok:true,type:'cors'};},addEventListener(){},btoa:value=>Buffer.from(value,'binary').toString('base64'),Float32Array,Uint8Array,DataView,console});
  if(options.legacyCapture)context.__webinarCaptureInstalled=true;
  vm.runInContext(discoverySource,context);
  vm.runInContext(source,context,{importModuleDynamically:async specifier=>{
@@ -43,8 +43,8 @@ function fixture(src='https://example.test/video.mp4',failModule=false,needsGest
     assert.equal(options.media,media);options.onBlock(new Float32Array(24000).fill(.25),48000,media.currentTime);
     return {stop:()=>{hlsStops++;},sampleRate:48000};
   });},{context});await module.link(()=>{});await module.evaluate();return module;
- }});return {releasePCM:()=>{held=false;releaseAck?.();},get hlsStops(){return hlsStops;},rawSend:request=>context.__rTranslateCaptureControlV3(request),send:async request=>{
-  const result=await context.__rTranslateCaptureControlV3(request);
+ }});return {releasePCM:()=>{held=false;releaseAck?.();},get hlsStops(){return hlsStops;},rawSend:request=>context.__rTranslateCaptureControlV4(request),send:async request=>{
+  const result=await context.__rTranslateCaptureControlV4(request);
   if(request.type!=='captureStart')return result;
   const deadline=Date.now()+3000;
   while(Date.now()<deadline){
@@ -190,4 +190,17 @@ test('recording lookahead sends the first PCM timestamp and pauses the video clo
  assert.equal(f.packets.at(-1).paused,true);
  assert.equal(f.packets.at(-1).clock.position,18);
  await f.send({type:'captureStop',session:'future'});
+});
+
+test('lookahead retries transient native transport failures without losing its PCM position',async()=>{
+ const f=fixture('https://other.test/video.m3u8',false,false,{retryPCM:true});
+ assert.equal((await f.send({type:'captureStart',index:0,session:'s',lookahead:true,aheadSeconds:120})).ok,true);
+ for(let count=0;count<40&&f.packets.filter(p=>p.type==='pcm').length<2;count++)
+  await new Promise(resolve=>setTimeout(resolve,20));
+ const pcm=f.packets.filter(p=>p.type==='pcm');
+ assert.equal(pcm.length,2);
+ assert.equal(pcm[0].sequence,pcm[1].sequence);
+ assert.equal(pcm[0].mediaStart,pcm[1].mediaStart);
+ assert.equal(f.packets.find(p=>p.type==='captureError'),undefined);
+ await f.send({type:'captureStop',session:'s'});
 });

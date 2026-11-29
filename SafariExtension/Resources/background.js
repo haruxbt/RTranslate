@@ -23,8 +23,11 @@ async function save() { await writeStore({activeSession:active,lastTarget}); }
 async function native(command, payload = {}) {
   let result;
   try { result = await api.runtime.sendNativeMessage(NATIVE_APP, {command, ...payload, client:"safari-extension"}); }
-  catch { throw new Error('Mac側のR翻訳と拡張の連携を確認してください。'); }
-  if (!result?.ok) throw new Error(result?.error || 'Macとの接続に失敗しました。');
+  catch {
+    throw Object.assign(new Error('Mac側のR翻訳と拡張の連携を確認してください。'), {retryable:true});
+  }
+  if (!result?.ok) throw Object.assign(new Error(result?.error || 'Macとの接続に失敗しました。'),
+    {retryable:result?.retryable === true || result == null});
   return result;
 }
 async function currentTab() {
@@ -101,7 +104,8 @@ async function stop(notify = true) {
   }
   const value=await status();return {...value,running:false,preparing:false,voiceEnabled:false};
 }
-async function start(lookahead,captions) {
+async function start(lookahead,captions,aheadSeconds) {
+  const horizon=[25,60,120].includes(aheadSeconds)?aheadSeconds:60;
   await restored;
   if (active) return status();
   if (pageStarting || (pageReader && (await pageStatus()).reading)) throw new Error('ページの読み上げを停止してから開始してください。');
@@ -115,7 +119,7 @@ async function start(lookahead,captions) {
   list.sort((a,b)=>Number(b.playing)-Number(a.playing)||b.area-a.area);
   if (!list.length) throw new Error('このタブで動画を見つけられません。動画のある教材を開いて再生してから、もう一度開始してください。埋め込み元へのアクセス許可が必要な場合もあります。');
   const picked=list[0], session=crypto.randomUUID();
-  active={tabID:tab.id,frameID:picked.frameID,index:picked.index,session,url:tab.url,...(lookahead?{lookahead:true,...(captions?{captions:true}:{})}:{})}; await save();
+  active={tabID:tab.id,frameID:picked.frameID,index:picked.index,session,url:tab.url,...(lookahead?{lookahead:true,aheadSeconds:horizon,...(captions?{captions:true}:{})}:{})}; await save();
   starting=true; message='音声認識と日本語音声を準備しています…';
   try {
     const stored=await readStore('settings');
@@ -195,8 +199,8 @@ function pageLeft(tabID) {
 async function captureControl(target,type) {
   const [frame]=await api.scripting.executeScript({
     target:{tabId:target.tabID,frameIds:[target.frameID]},
-    func:request=>globalThis.__rTranslateCaptureControlV3?.(request),
-    args:[{type,session:target.session,index:target.index,...(target.lookahead?{lookahead:true,...(target.captions?{captions:true}:{})}:{})}]
+    func:request=>globalThis.__rTranslateCaptureControlV4?.(request),
+    args:[{type,session:target.session,index:target.index,...(target.lookahead?{lookahead:true,aheadSeconds:target.aheadSeconds,...(target.captions?{captions:true}:{})}:{})}]
   });
   return frame?.result;
 }
@@ -255,7 +259,7 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
       if (request.type==='captureCaptions') {
         if (!active?.captions || sender.frameId!==active.frameID || request.session!==active.session) throw new Error('対象外の動画です。');
         return await native('timeline',{session:active.session,cursor:Math.max(0,Number(request.cursor)||0),
-                                       historySession:request.historySession || ''});
+                                       historySession:request.historySession || '',captions:true});
       }
       if (request.type==='captureReady') {
         if (!active || sender.frameId!==active.frameID || request.session!==active.session) throw new Error('対象外の動画です。');
@@ -281,7 +285,7 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
         return {ok:true,words:words.slice(0,24)};
       }
       case 'status': return {...await status(),...(controlError?{error:controlError}:{}),storageNotice};
-      case 'start': controlError=''; return await start(request.lookahead===true,request.captions===true);
+      case 'start': controlError=''; return await start(request.lookahead===true,request.captions===true,request.aheadSeconds);
       case 'stop': controlError=''; message='停止しました'; return await stop();
       case 'voice':
         if (!active) throw new Error('先に翻訳を開始してください。');
@@ -320,7 +324,7 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
       }
       default: throw new Error('不明な操作です。');
     }
-  } catch(error) { if(!sender.tab && ['start','stop','timeline'].includes(request.type))controlError=error.message; return {ok:false,error:error.message}; }
+  } catch(error) { if(!sender.tab && ['start','stop','timeline'].includes(request.type))controlError=error.message; return {ok:false,error:error.message,...(error.retryable?{retryable:true}:{})}; }
 })());
 api.tabs.onRemoved.addListener(id=>{ void restored.then(()=>pageLeft(id)); if(active?.tabID===id) { message='対象タブが閉じられたため停止しました'; stop(); } });
 api.tabs.onUpdated.addListener((id,change)=>{ if(change.status==='loading' || change.url)void restored.then(()=>pageLeft(id)); if(active?.tabID===id && change.status==='loading') { message='ページが移動したため停止しました'; stop(); } });

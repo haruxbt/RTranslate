@@ -31,6 +31,7 @@
 <label class="field"><span>基本速度</span><div class="speed-slider"><input id="speed" type="range" aria-label="読み上げ速度" min="0" max="4" step="1" value="2"><div class="speed-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div><output id="speed-value" for="speed">1.2×</output></label>
 <div class="auto"><label><input id="autoSpeed" type="checkbox" checked><span>遅れに応じて自動加速（最大×1.4）</span></label></div>
 <div class="auto"><label><input id="lookahead" type="checkbox"><span>録画HLSを先読みして同期（試験）</span></label></div>
+<label class="field choice-field"><span>先読み上限</span><select id="ahead-seconds"><option value="25">25秒</option><option value="60" selected>60秒</option><option value="120">120秒（試験）</option></select></label>
 <div class="auto"><label><input id="video-captions" type="checkbox" checked><span>動画に日本語字幕を表示（先読み同期）</span></label></div>
 <div class="auto"><label><input id="smooth" type="checkbox" checked><span>フィラー・相づち・重複を減らす</span></label></div>
 </div></details>
