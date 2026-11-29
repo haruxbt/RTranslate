@@ -57,7 +57,7 @@ struct AppSettings: View {
                 case .overview: OverviewSettings(model: model, updates: model.updates, assets: model.assets)
                 case .dictionary: DictionarySettings(model: model, shared: model.listening.shared)
                 case .slides: SlideSettings(model: model)
-                case .models: ModelManagementSettings(model: model, assets: model.assets, worker: model.localWorker, voiceService: model.voice.voicevox)
+                case .models: ModelManagementSettings(model: model, assets: model.assets, worker: model.localWorker, voiceService: model.voice.voicevox, voice: model.voice)
                 case .history: HistorySettings(model: model)
                 case .support: SupportSettings(model: model)
                 }

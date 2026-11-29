@@ -4,6 +4,8 @@ async function fixture(nativeStatus={},restoreNeverFinishes=false,options={}){
  const event=name=>({addListener:fn=>listeners[name]=fn});
  const api={storage:{local:{get:async()=>{if(options.storageFails)throw Error('invalid schema version');return restoreNeverFinishes?await new Promise(()=>{}):store;},set:async value=>{if(options.storageFails)throw Error('invalid schema version');return Object.assign(store,value);}}},runtime:{onMessage:{addListener:fn=>onMessage=fn},sendNativeMessage:async(app,request)=>{
   calls.push(request);
+  if(request.command==='heartbeat'&&options.finishOnHeartbeat)return {ok:true,finished:true};
+  if(request.command==='playbackGet'&&options.voiceEngine)return {ok:true,settings:{speechEngine:options.voiceEngine}};
   if(request.command==='pageStart')return {ok:true,reading:pageReading=true};
   if(request.command==='pageStop')return {ok:true,reading:pageReading=false};
   if(request.command==='pageStatus')return {ok:true,reading:pageReading};
@@ -26,7 +28,7 @@ async function fixture(nativeStatus={},restoreNeverFinishes=false,options={}){
   if(timelineReady && typeof control==='boolean')timelineVisible=control;
   return [{frameId:0,result:{ready:timelineReady,visible:timelineVisible,fullscreen:options.fullscreen===true}}];
  }
- if(request.args)return [{frameId:0,result:{url:'https://example.test/webinar',text:'The system uses OAuth.'}}];return request.func?[{frameId:options.mediaFrame ?? 0,result:options.noMedia?[]:[{index:0,playing:true,area:100}]}]:[];}}};
+ if(request.args)return [{frameId:0,result:{url:'https://example.test/webinar',text:'The system uses OAuth.'}}];return request.func?[{frameId:options.mediaFrame ?? 0,result:options.noMedia?[]:[{index:0,playing:true,area:100,hls:options.hls===true}]}]:[];}}};
  const context=vm.createContext({browser:api,URL,crypto:webcrypto,TextEncoder,setTimeout,clearTimeout,console});
  const protocol=new vm.SourceTextModule(await fs.readFile(new URL('../../SafariExtension/Resources/protocol.mjs',import.meta.url),'utf8'),{context});await protocol.link(()=>{});await protocol.evaluate();
  const background=new vm.SourceTextModule(await fs.readFile(new URL('../../SafariExtension/Resources/background.js',import.meta.url),'utf8'),{context});await background.link(()=>protocol);await background.evaluate();
@@ -111,7 +113,7 @@ test('voice switch sends an explicit state, and preview is unavailable to page c
  assert.equal((await f.send({type:'preview'},{tab:{id:7},frameId:0})).ok,false);
  assert.equal(f.calls.filter(c=>c.command==='preview').length,0);
  await f.send({type:'stop'});assert.equal((await f.send({type:'preview'})).ok,true);
- const preview=f.calls.find(c=>c.command==='preview');assert.equal(preview.settings.speaker,2);assert.equal(preview.session,undefined);
+ const preview=f.calls.find(c=>c.command==='preview');assert.equal(preview.settings,undefined);assert.equal(preview.session,undefined);
 });
 
 test('legacy dictionary messages cannot read or overwrite pronunciation preferences',async()=>{
@@ -152,7 +154,7 @@ test('native settings links and shared playback writes are restricted to extensi
  assert.equal((await f.send({type:'openAppSettings',page:'unknown'})).ok,false);
  assert.equal((await f.send({type:'openAppSettings',page:'support'},{tab:{id:7,url:'https://example.test/webinar'},frameId:0})).ok,false);
  await f.send({type:'settings',value:{backend:'Apple',speechEngine:'Apple',smooth:false,volume:40,speed:1.5,speaker:2}});
- const saved=f.calls.find(c=>c.command==='playbackSave');assert.equal(saved.settings.backend,'Apple');assert.equal(saved.settings.speechEngine,'Apple');assert.equal(saved.settings.smooth,false);
+ const saved=f.calls.find(c=>c.command==='playbackSave');assert.equal(saved.settings.backend,undefined);assert.equal(saved.settings.speechEngine,undefined);assert.equal(saved.settings.smooth,false);
  assert.equal(f.calls.filter(c=>c.command==='start').length,0);
 });
 
@@ -190,10 +192,10 @@ test('capture starts and stops in the detected video frame without a tab-message
  assert.equal((await f.send({type:'start'})).ok,true);
  await new Promise(resolve=>setImmediate(resolve));
  const session=f.calls.find(c=>c.command==='start').session;
- assert.deepEqual(f.controls[0],{type:'captureStart',session,index:0,frameId:4,tabId:7});
+ assert.deepEqual(f.controls[0],{type:'captureStart',session,index:0,frameId:4,tabId:7,captions:true});
  assert.equal((await f.send({type:'captureReady',session},{tab:{id:7},frameId:4})).ok,true);
  await f.send({type:'stop'});
- assert.deepEqual(f.controls[1],{type:'captureStop',session,index:0,frameId:4,tabId:7});
+ assert.deepEqual(f.controls[1],{type:'captureStop',session,index:0,frameId:4,tabId:7,captions:true});
 });
 test('a missing capture controller stops the native session and explains how to retry',async()=>{
  const f=await fixture({},false,{noController:true});
@@ -206,8 +208,8 @@ test('a missing capture controller stops the native session and explains how to 
 });
 
 test('the lookahead clock and PCM origin travel only from the selected frame',async()=>{
- const f=await fixture({},false,{mediaFrame:4});
- assert.equal((await f.send({type:'start',lookahead:true,captions:true})).ok,true);
+ const f=await fixture({},false,{mediaFrame:4,hls:true});
+ assert.equal((await f.send({type:'start'})).ok,true);
  await new Promise(resolve=>setImmediate(resolve));
  const start=f.calls.find(c=>c.command==='start');
  assert.equal(start.lookahead,true);
@@ -223,5 +225,31 @@ test('the lookahead clock and PCM origin travel only from the selected frame',as
  await f.send({type:'pcm',session:start.session,mediaStart:45.002,sequence:0,pcm:'data'},{tab:{id:7},frameId:4});
  assert.equal(f.calls.find(c=>c.command==='heartbeat').clock.position,45);
  assert.equal(f.calls.find(c=>c.command==='pcm').mediaStart,45.002);
+ await f.send({type:'stop'});
+});
+
+test('native drain completion cleans up the selected video without cancelling its speech',async()=>{
+ const options={hls:true};
+ const f=await fixture({},false,options);
+ await f.send({type:'start'});
+ const session=f.calls.find(c=>c.command==='start').session;
+ const owner={tab:{id:7},frameId:0};
+ const tail={type:'captureInputEnded',session,nextSequence:26};
+ assert.equal((await f.send(tail,{tab:{id:7},frameId:8})).ok,false);
+ assert.equal((await f.send(tail,owner)).ok,true);
+ assert.equal(f.calls.find(c=>c.command==='endInput').nextSequence,26);
+ options.finishOnHeartbeat=true;
+ const result=await f.send({type:'captureHeartbeat',session,paused:true,ended:true,clock:{position:600,serial:90}},owner);
+ assert.equal(result.finished,true);
+ assert.equal(f.calls.find(c=>c.command==='heartbeat').ended,true);
+ assert.ok(f.controls.some(c=>c.type==='captureStop'));
+ assert.ok(!f.calls.some(c=>c.command==='stop'));
+});
+
+test('Apple speech retains ordinary capture and captions for HLS',async()=>{
+ const f=await fixture({},false,{hls:true,voiceEngine:'Apple'});
+ assert.equal((await f.send({type:'start'})).ok,true);
+ assert.equal(f.calls.find(c=>c.command==='start').lookahead,false);
+ assert.equal(f.controls[0].captions,true);
  await f.send({type:'stop'});
 });

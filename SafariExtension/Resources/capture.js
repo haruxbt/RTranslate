@@ -1,5 +1,5 @@
 (() => {
-  if (typeof globalThis.__rTranslateCaptureControlV4==='function') return;
+  if (typeof globalThis.__rTranslateCaptureControlV5==='function') return;
   const api=globalThis.browser || globalThis.chrome;
   const graphs=new WeakMap(); let current=null, pendingActivation=null, pendingSession=null, preparingSession=null, generation=0;
   function stop() {
@@ -111,37 +111,54 @@
       if(run.stopped)return;stop();
       try{await api.runtime.sendMessage({type:'captureError',session:run.session,error});}catch{}
     }
+    async function sendInput(message) {
+      const attempts=lookahead?7:2;
+      let response;
+      for(let attempt=0;attempt<attempts&&!run.stopped;attempt++){
+        try {
+          response=await api.runtime.sendMessage({session:run.session,...message});
+          if(response?.ok)return;
+          if(response?.error&&!response.retryable)break;
+        }catch{}
+        if(lookahead&&attempt+1<attempts)await new Promise(resolve=>setTimeout(resolve,Math.min(1600,200*2**attempt)));
+      }
+      if(!run.stopped)throw new Error(response?.error || '音声をMacへ送れませんでした。');
+    }
     async function drain(){
-      if(run.sending)return;run.sending=true;
+      if(run.sending||run.inputEnded)return;run.sending=true;
       try{
         while(run.queue.length&&!run.stopped){
-          const packet=run.queue[0];let response;
-          const attempts=lookahead?7:2;
-          for(let attempt=0;attempt<attempts&&!run.stopped;attempt++){
-            try{response=await api.runtime.sendMessage({type:'pcm',session:run.session,...packet});if(response?.ok||(response?.error&&!response.retryable))break;}catch{}
-            if(lookahead&&attempt+1<attempts)await new Promise(resolve=>setTimeout(resolve,Math.min(1600,200*2**attempt)));
-          }
-          if(run.stopped)return;
-          if(!response?.ok)throw new Error(response?.error || '音声をMacへ送れませんでした。');
+          await sendInput({type:'pcm',...run.queue[0]});
           run.queue.shift();
+        }
+        if(run.finishing&&!run.stopped){
+          await sendInput({type:'captureInputEnded',nextSequence:run.sequence});
+          run.inputEnded=true;
         }
       }catch(error){await fail(error.message);}finally{run.sending=false;}
     }
+    function queuePacket(chunk) {
+      const bytes=new Uint8Array(16000), view=new DataView(bytes.buffer);
+      chunk.forEach((sample,i)=>{const v=Math.max(-1,Math.min(1,sample));view.setInt16(i*2,Math.round(v*(v<0?32768:32767)),true);});
+      let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
+      run.queue.push({sequence:run.sequence,pcm:btoa(binary),...(lookahead&&run.sequence===0?{mediaStart}:{})});
+      run.sequence++;
+    }
     run.fail=fail;
     run.pushPCM=(mono,sampleRate,start)=>{
-      if(run.stopped)return;
+      if(run.stopped||run.finishing)return;
       if(rate&&rate!==sampleRate){fail('音声形式が変わりました。翻訳を再開してください。');return;}
       if(!convert){rate=sampleRate;convert=resampler(rate);mediaStart=start;}
       run.buffer.push(...convert(mono));
-      while(run.buffer.length>=8000){
-        const chunk=run.buffer.splice(0,8000), bytes=new Uint8Array(16000), view=new DataView(bytes.buffer);
-        chunk.forEach((sample,i)=>{const v=Math.max(-1,Math.min(1,sample));view.setInt16(i*2,Math.round(v*(v<0?32768:32767)),true);});
-        let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
-        run.queue.push({sequence:run.sequence,pcm:btoa(binary),...(lookahead&&run.sequence===0?{mediaStart}:{})});
-        run.sequence++;
-      }
+      while(run.buffer.length>=8000)queuePacket(run.buffer.splice(0,8000));
       // Half-second packets: absorb brief bridge stalls without dropping or reordering audio.
       if(run.queue.length>16){fail('音声の転送が8秒分以上滞ったため停止しました。翻訳を開始し直してください。');return;}
+      drain();
+    };
+    run.finishInput=()=>{
+      if(run.stopped||run.finishing)return;
+      run.finishing=true;
+      if(run.buffer.length)queuePacket(run.buffer.splice(0));
       drain();
     };
     return run;
@@ -156,7 +173,7 @@
         const paused=Boolean(media.paused||media.ended||(lookahead&&(media.seeking||waiting||media.readyState<3)));
         const clock=lookahead?{serial:serial++,position:media.currentTime}:undefined;
         if(lookahead)lastBeat=performance.now();
-        const reply=await api.runtime.sendMessage({type:'captureHeartbeat',session:run.session,paused,...(clock?{clock}:{})});
+        const reply=await api.runtime.sendMessage({type:'captureHeartbeat',session:run.session,paused,ended:Boolean(media.ended),...(clock?{clock}:{})});
         if(reply?.ok===false&&reply.error&&!reply.retryable&&!run.stopped)run.fail(reply.error);
       }catch{
         // PCM can still be arriving during a brief messaging interruption.
@@ -165,7 +182,8 @@
         if(pending){pending=false;void beat();}
       }
     }
-    const handlers=new Map(['play','pause','ended'].map(name=>[name,beat]));
+    const handlers=new Map(['play','pause'].map(name=>[name,beat]));
+    handlers.set('ended',()=>{void beat();run.onEnded?.();});
     if(lookahead){
       handlers.set('timeupdate',()=>{
         if(performance.now()-lastBeat>=450)void beat();
@@ -191,16 +209,18 @@
       monitorPlayback(run,media,lookahead);
       const {createHLSCapture}=await import(api.runtime.getURL('hls-decoder.mjs'));
       if(token!==generation)throw new Error('音声取得を取り消しました');
-      const capture=await createHLSCapture({media,url:sourceURL.href,Hls:globalThis.Hls,onBlock:run.pushPCM,onError:run.fail,lookahead:lookahead?([25,60,120].includes(request.aheadSeconds)?request.aheadSeconds:60):0,canAcceptAudio:lookahead?run.canAcceptAudio:undefined,isActive:()=>token===generation&&!run.stopped});
+      const capture=await createHLSCapture({media,url:sourceURL.href,Hls:globalThis.Hls,onBlock:run.pushPCM,
+        onError:run.fail,onEnd:run.finishInput,lookahead:lookahead?60:0,canAcceptAudio:run.canAcceptAudio,
+        isActive:()=>token===generation&&!run.stopped});
       if(token!==generation){capture.stop();throw new Error('音声取得を取り消しました');}
       run.capture=capture;
-      if(lookahead&&request.captions){
+      if(request.captions){
         run.stopCaptions=globalThis.__rTranslateVideoCaptionsV2?.(media,request.session);
       }
       return {ok:true};
     }
 
-    if(request.lookahead)throw new Error('先読み同期は録画HLSに対応しています。詳細設定で解除すると通常の音声取得を試せます。');
+    if(request.lookahead)throw new Error('対象の動画の配信形式が変わりました。もう一度翻訳を開始してください。');
     let graph=graphs.get(media);
     if(!graph){
       const reload=await needsCORSReload(media);
@@ -228,23 +248,28 @@
     if(graph.context.state!=='running')throw new Error('動画を再生してから、もう一度翻訳開始を押してください。');
     const processor=new AudioWorkletNode(graph.context,'webinar-pcm-collector',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
     const run=makePCMRun(request.session);run.graph=graph;run.processor=processor;
+    run.onEnded=()=>processor.port.postMessage({finish:true});
     monitorPlayback(run,media);
     processor.onprocessorerror=()=>run.fail('タブの音声処理でエラーが発生したため停止しました。');
     processor.port.onmessage=event=>{
       if(run.stopped)return;
       const block=event.data;
-      if(block.sequence!==run.sourceSequence++ || !(block.samples instanceof Float32Array) || block.samples.length!==4096) {
+      if(block.ended){run.finishInput();return;}
+      if(block.sequence!==run.sourceSequence++ || !(block.samples instanceof Float32Array) ||
+          (block.partial ? block.samples.length<=0 || block.samples.length>=4096 : block.samples.length!==4096)) {
         run.fail('タブの音声データに欠落を検出したため停止しました。'); return;
       }
-      if(graph.context.currentTime-block.frameEnd/graph.context.sampleRate>2) {
+      if(!block.partial&&graph.context.currentTime-block.frameEnd/graph.context.sampleRate>2) {
         run.fail('タブの音声処理が2秒以上遅れたため停止しました。'); return;
       }
       run.pushPCM(block.samples,graph.context.sampleRate);
     };
     graph.source.connect(processor);processor.connect(graph.context.destination);
+    if(request.captions)run.stopCaptions=globalThis.__rTranslateVideoCaptionsV2?.(media,request.session);
+    if(media.ended)run.onEnded();
     return {ok:true};
   }
-  globalThis.__rTranslateCaptureControlV4=request=>{
+  globalThis.__rTranslateCaptureControlV5=request=>{
     if(request.type==='captureStart') {
       // Acknowledge synchronously in the selected frame. Audio readiness may
       // require a page click and is reported separately for this session.

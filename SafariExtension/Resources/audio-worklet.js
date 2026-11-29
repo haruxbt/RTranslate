@@ -1,7 +1,17 @@
 class WebinarPCMCollector extends AudioWorkletProcessor {
       constructor() {
         super(); this.samples=new Float32Array(4096); this.used=0; this.sequence=0; this.active=true;
-        this.port.onmessage=event=>{if(event.data?.stop)this.active=false;};
+        this.port.onmessage=event=>{
+          if(!this.active)return;
+          if(event.data?.finish){
+            if(this.used){
+              const samples=this.samples.slice(0,this.used);
+              this.port.postMessage({samples,sequence:this.sequence++,partial:true},[samples.buffer]);
+            }
+            this.port.postMessage({ended:true});
+            this.active=false;
+          }else if(event.data?.stop)this.active=false;
+        };
       }
       process(inputs, outputs) {
         if(!this.active)return false;

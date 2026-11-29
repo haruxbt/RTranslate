@@ -214,20 +214,21 @@
           clear();
           historySession = reply.historySession;
         }
-        selectSpeech(reply.voiceEnabled === true && typeof reply.captionSpeech === 'string');
+        const spoken = reply.captionSpeech;
+        selectSpeech(reply.voiceEnabled === true && typeof spoken === 'string');
         for (const row of reply.rows ?? []) append(row);
         cursor = reply.cursor ?? cursor;
-        if (reply.captionSpeech) emptyPolls = 0;
+        if (spoken) emptyPolls = 0;
         else if (speechCue && ++emptyPolls >= 3) {
           track.removeCue(speechCue);
           speechCue = undefined;
           lastSpeech = '';
         }
-        if (followsSpeech && reply.captionSpeech && reply.captionSpeech !== lastSpeech) {
+        if (followsSpeech && spoken && spoken !== lastSpeech) {
           if (speechCue) track.removeCue(speechCue);
-          speechCue = makeCue(0, media.currentTime + 3600, reply.captionSpeech);
+          speechCue = makeCue(0, media.currentTime + 3600, spoken);
           track.addCue(speechCue);
-          lastSpeech = reply.captionSpeech;
+          lastSpeech = spoken;
         }
         render();
       } catch {

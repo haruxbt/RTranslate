@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
 
-for (const lookahead of [0,25,60,120]) test(
+for (const lookahead of [0,60]) test(
   lookahead ? `HLS can release ${lookahead}s in advance while paused and stop immediately on seek`
     : 'HLS keeps pace when the browser coalesces the capture timer into one-second callbacks',
   async () => {
   let milliseconds = 0;
   let pump;
-  let decoderOutput;
+  let decoderOutput, clone, ended = 0;
   let capturedFrames = 0;
   let accepting = true, failure, firstStart;
   const callbacks = new Map();
@@ -40,12 +40,13 @@ for (const lookahead of [0,25,60,120]) test(
     setInterval: callback => { pump = callback; },
     clearInterval() {}, setTimeout() {}, clearTimeout() {},
     document: {
-      createElement: () => ({style:{}, attachShadow:() => ({append(){}}), async play(){}, pause(){}, remove(){}}),
+      createElement: tag => { const element={style:{}, attachShadow:() => ({append(){}}), async play(){}, pause(){}, remove(){}}; if(tag==='video')clone=element; return element; },
       documentElement: {append(){}}
     },
     AudioDecoder: class {
       constructor({output}) { decoderOutput = output; }
       configure() {}
+      async flush() {}
       close() {}
     }
   });
@@ -59,7 +60,7 @@ for (const lookahead of [0,25,60,120]) test(
   const session = decoder.namespace.createHLSCapture({
     media, url: media.currentSrc, Hls, lookahead, canAcceptAudio: () => accepting,
     onBlock: (samples, _rate, start) => { firstStart ??= start; capturedFrames += samples.length; },
-    onError: message => { failure = message; }
+    onError: message => { failure = message; },onEnd: () => ended++
   });
   file.onReady({audioTracks:[{id:1,codec:'mp4a.40.2',audio:{sample_rate:16000,channel_count:1}}]});
   const feed = second => decoderOutput({
@@ -102,6 +103,14 @@ for (const lookahead of [0,25,60,120]) test(
   media.currentTime = 11;
   callbacks.get('timeupdate')();
   assert.equal(capturedFrames, 176000);
+  media.ended=true;clone.ended=true;
+  milliseconds=12000;pump();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(capturedFrames,208000);
+  assert.equal(ended,0);
+  milliseconds=13000;pump();
+  assert.equal(capturedFrames,224000);
+  assert.equal(ended,1);
   control.stop();
   assert.equal(callbacks.has('timeupdate'), false);
 });

@@ -23,10 +23,23 @@ struct ModelManagementSettings: View {
     @ObservedObject var assets: AssetManager
     @ObservedObject var worker: LocalModelWorker
     @ObservedObject var voiceService: VoicevoxService
+    @ObservedObject var voice: VoiceQueue
     @StateObject private var storage = ModelStorageState()
     private var locked: Bool { model.voiceManagementLocked }
     var body: some View { ScrollView { VStack(alignment: .leading, spacing: 18) {
         SettingsHeading(title: "モデル", subtitle: "Safari拡張と共有する翻訳・音声データを管理します。")
+        SettingsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("翻訳方式", selection: $model.backend) {
+                    Text("PLaMo 3").tag("PLaMo")
+                    Text("Apple Translation").tag("Apple")
+                }
+                Picker("音声合成", selection: $voice.engine) {
+                    Text("VOICEVOX").tag("VOICEVOX")
+                    Text("macOS標準").tag("Apple")
+                }
+            }.disabled(locked)
+        }
         modelCard("翻訳モデル", "PLaMo 3 Translate 0.8B / MLX 4bit", storage.translation, "plamo-3-translate-0.8b-MLX-4bit", worker.state)
         modelCard("音声モデル", "VOICEVOX / 日本語音声データ", storage.voice, "voicevox", voiceService.state)
         SettingsCard {

@@ -2,7 +2,7 @@ import {createFile} from './mp4box.all.mjs';
 
 // All stream requests remain browser CORS requests. No URL or encoded media is
 // sent to the native app. Only bounded mono PCM is emitted on the video clock.
-export async function createHLSCapture({media,url,Hls,onBlock,onError,isActive=()=>true,lookahead=0,canAcceptAudio=()=>true}) {
+export async function createHLSCapture({media,url,Hls,onBlock,onError,onEnd,isActive=()=>true,lookahead=0,canAcceptAudio=()=>true}) {
   if(typeof AudioDecoder==='undefined'||!Hls?.isSupported())throw new Error('このSafariではHLS音声の独立デコードを利用できません。');
   if(media.mediaKeys)throw new Error('保護された動画は取得できません。');
   const requestedStart=media.currentTime;
@@ -17,7 +17,7 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,isActive=(
   const hls=new Hls({preferManagedMediaSource:false,enableWorker:false,startLevel:0,autoLevelCapping:0,
     startPosition:requestedStart,maxBufferLength:lookahead?30:10,maxMaxBufferLength:lookahead?40:20,maxBufferSize:10*1024*1024,backBufferLength:0,debug:false});
   hls.autoLevelCapping=0;
-  let timer,timeout,previousEnd=null,lastPump=performance.now()-100;
+  let timer,timeout,previousEnd=null,endFlushing=false,sourceFlushed=false,lastPump=performance.now()-100;
   function stop() {
     if(!active)return;active=false;clearInterval(timer);clearTimeout(timeout);
     media.removeEventListener('timeupdate',pump);
@@ -29,9 +29,9 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,isActive=(
     if(!active)return;const wasReady=ready;stop();
     const error=new Error(message);rejectReady(error);if(wasReady)onError(message);
   }
-  function seek(){fail('再生位置が変わりました。新しい位置で翻訳開始を押してください。');}
-  function play(){if(active&&!stalled)clone.play().catch(()=>fail('音声用の読み込みを再開できませんでした。'));}
-  function pause(){if(!lookahead){clone.pause();hls.stopLoad();stalled=true;}}
+  function seek(){if(media.ended||endFlushing)return;fail('再生位置が変わりました。新しい位置で翻訳開始を押してください。');}
+  function play(){if(active&&!stalled&&!clone.ended)clone.play().catch(()=>fail('音声用の読み込みを再開できませんでした。'));}
+  function pause(){if(!lookahead&&!media.ended){clone.pause();hls.stopLoad();stalled=true;}}
   function speed(){clone.playbackRate=lookahead?2:media.playbackRate;}
   file.onError=()=>fail('HLS音声データを解析できませんでした。');
   file.onReady=info=>{
@@ -93,19 +93,19 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,isActive=(
     const elapsed=Math.max(0,(now-lastPump)/1000);
     lastPump=now;
     if(!rate)return;
-    if(!lookahead&&media.paused&&!clone.paused)clone.pause();
+    if(!lookahead&&media.paused&&!media.ended&&!clone.paused)clone.pause();
     const ahead=queuedFrames/rate;
-    const mayLoad=lookahead>0||!media.paused;
+    const mayLoad=lookahead>0||!media.paused||media.ended;
     if((ahead>(lookahead?30:15)||!mayLoad)&&!stalled){
       hls.stopLoad();
       if(lookahead)clone.pause();
       stalled=true;
     }
-    else if(ahead<6&&mayLoad&&stalled){hls.startLoad(-1);clone.play().catch(()=>{});stalled=false;}
+    else if(ahead<6&&mayLoad&&stalled&&!clone.ended){hls.startLoad(-1);clone.play().catch(()=>{});stalled=false;}
     // Safari can coalesce timers while playing behind another window. Budget
     // for actual elapsed time, with a ceiling for the bridge's packet queue.
     let budget=Math.floor(rate*Math.min(2,2*elapsed));
-    const horizon=media.currentTime+lookahead;
+    const horizon=media.ended?Infinity:media.currentTime+lookahead;
     while(active&&queue.length&&budget>0&&canAcceptAudio()){
       const block=queue[0],start=block.start+block.used/rate;
       const available=Math.min(block.samples.length-block.used,Math.floor((horizon-start)*rate),budget);
@@ -114,6 +114,15 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,isActive=(
       onBlock(block.samples.subarray(block.used,block.used+available),rate,start);
       block.used+=available;queuedFrames-=available;budget-=available;previousEnd=start+available/rate;
       if(block.used===block.samples.length)queue.shift();
+    }
+    if(media.ended&&clone.ended&&!endFlushing){
+      endFlushing=true;
+      decoder.flush().then(()=>{sourceFlushed=true;pump();},
+        ()=>fail('動画の最後の音声をデコードできませんでした。'));
+    }
+    if(sourceFlushed&&!queue.length&&active){
+      stop();
+      onEnd?.();
     }
   }
   media.addEventListener('timeupdate',pump);

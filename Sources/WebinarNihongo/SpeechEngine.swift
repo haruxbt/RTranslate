@@ -135,6 +135,14 @@ final class SpeechEngine {
         }
         return AudioBridge(format: format, continuation: continuation)
     }
+    func finishInput() async throws {
+        continuation?.finish(); continuation = nil
+        // start(inputSequence:) returns once the analyzer owns the stream.
+        await inputTask?.value
+        try await analyzer?.finalizeAndFinishThroughEndOfInput()
+        await resultTask?.value
+    }
+
     func stop() async {
         continuation?.finish(); continuation = nil
         await analyzer?.cancelAndFinishNow()

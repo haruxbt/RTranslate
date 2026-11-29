@@ -30,10 +30,10 @@ test('volume numeric entry and preset speed reach settings; preview uses the cur
  await g('preview').onclick();assert.equal(g('preview-status').textContent,'試聴しています');assert.ok(f.calls.some(x=>x.type==='preview'));
 });
 
-test('dictionary shortcuts and Apple setup open their matching native settings pages',async()=>{
+test('dictionary shortcut opens native dictionary settings',async()=>{
  const f=await fixture(),g=f.get;
- await g('video-add-word').onclick();await g('prepare-apple').onclick();
- assert.deepEqual(f.calls.filter(x=>x.type==='openAppSettings').map(x=>x.page),['dictionary','models']);
+ await g('video-add-word').onclick();
+ assert.deepEqual(f.calls.filter(x=>x.type==='openAppSettings').map(x=>x.page),['dictionary']);
 });
 test('gear opens native settings in one click from either mode',async()=>{
  const f=await fixture(),g=f.get;
@@ -51,13 +51,18 @@ test('gear keeps the popup open when native settings cannot be opened',async()=>
 });
 
 test('opening the popup uses a neutral root instead of focusing details',async()=>{
- const f=await fixture();assert.equal(f.get('popup-root').focused,true);assert.notEqual(f.get('backend').focused,true);
+ const f=await fixture();assert.equal(f.get('popup-root').focused,true);assert.notEqual(f.get('playback-details').focused,true);
 });
 
-test('engine and smoothing choices are saved and cannot switch during capture',async()=>{
- const f=await fixture(),g=f.get;g('backend').value='Apple';g('speech-engine').value='Apple';g('smooth').checked=false;g('backend').onchange();await new Promise(resolve=>setImmediate(resolve));
- const value=f.calls.filter(x=>x.type==='settings').at(-1).value;assert.equal(value.backend,'Apple');assert.equal(value.speechEngine,'Apple');assert.equal(value.smooth,false);
- await g('translate').onclick();assert.equal(g('backend').disabled,true);assert.equal(g('speech-engine').disabled,true);
+test('popup changes playback settings and lets the app own engines and HLS defaults',async()=>{
+ const f=await fixture(),g=f.get;
+ for(const removed of ['backend','speech-engine','lookahead','ahead-seconds','video-captions'])
+   assert.throws(()=>g(removed));
+ g('smooth').checked=false;await g('smooth').onchange();
+ const value=f.calls.filter(x=>x.type==='settings').at(-1).value;
+ assert.equal(value.smooth,false);
+ await g('translate').onclick();
+ assert.deepEqual(Object.keys(f.calls.find(x=>x.type==='start')),['type']);
 });
 
 test('popup initializes controls even when Safari storage is unavailable',async()=>{

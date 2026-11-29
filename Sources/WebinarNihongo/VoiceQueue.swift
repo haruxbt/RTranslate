@@ -35,6 +35,8 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
     private let previewSynthesizer = AVSpeechSynthesizer()
     private var player: AVAudioPlayer?
     private var videoPosition: Double?
+    private var videoEnded = false
+    private var videoPaused = false
     private var announcedPlayback = false
     private var queue: [Job] = []
     private var current: Job?
@@ -124,14 +126,19 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
         pausedForLag = false
     }
     func resume() { playNext() }
-    func setVideoPosition(_ position: Double?) {
-        videoPosition = position
-        if let current, current.mediaStart != nil { syncPlayer(for: current) }
-        else { playNext() }
+    func setVideoPosition(_ position: Double?, ended: Bool = false, paused: Bool = false) {
+        videoPosition = position; videoEnded = ended; videoPaused = paused && !ended
+        if let current {
+            syncPlayer(for: current)
+            if currentUtterance != nil {
+                if videoPaused && !synthesizer.isPaused { synthesizer.pauseSpeaking(at: .immediate) }
+                else if !videoPaused && synthesizer.isPaused { synthesizer.continueSpeaking() }
+            }
+        } else { playNext() }
     }
     private func syncPlayer(for job: Job) {
         guard let player else { return }
-        guard BrowserPlaybackClock.isDue(job.mediaStart, at: videoPosition) else {
+        guard !videoPaused, videoEnded || BrowserPlaybackClock.isDue(job.mediaStart, at: videoPosition) else {
             player.pause()
             return
         }
@@ -156,8 +163,8 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
         queue = []; current = nil; currentUtterance = nil; waiting = 0; lag = 0; pausedForLag = false; accelerated = false
     }
     private func playNext() {
-        guard enabled, current == nil, let first = queue.first,
-              BrowserPlaybackClock.isDue(first.mediaStart, at: videoPosition) else { return }
+        guard enabled, !videoPaused, current == nil, let first = queue.first,
+              videoEnded || BrowserPlaybackClock.isDue(first.mediaStart, at: videoPosition) else { return }
         let job = queue.removeFirst(); current = job; waiting = queue.count
         let queuedSeconds = queue.reduce(0.0) { $0 + SpeechPacing.estimatedSeconds(speechText($1.text), base: speed) }
         effectiveSpeed = job.mediaStart == nil

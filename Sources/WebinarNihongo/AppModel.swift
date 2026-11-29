@@ -38,6 +38,12 @@ final class AppModel: ObservableObject {
     private var browserAudio: AudioBridge?
     private var browserSequence = 0
     private var browserLookahead = false
+    private var browserEnded = false
+    private var browserInputEnding = false
+    private var browserInputFinished = false
+    private var browserFinished = false
+    private var browserEndTask: Task<Void, Never>?
+
     private var browserMediaStart: Double?
     private var inputLead: Double? {
         guard let start = browserMediaStart, let position = browserVideoPosition else { return nil }
@@ -55,7 +61,7 @@ final class AppModel: ObservableObject {
                 BrowserPlaybackClock.isDue($0.mediaStart, at: position)
             })?.japanese, subtitle != latest { subtitle = latest }
         }
-        voice.setVideoPosition(browserClock.playingPosition(at: now))
+        voice.setVideoPosition(browserClock.playingPosition(at: now), ended: browserEnded)
     }
     private var browserWatchdog = BrowserInputWatchdog(now: ProcessInfo.processInfo.systemUptime)
 
@@ -186,12 +192,19 @@ final class AppModel: ObservableObject {
             if self.pageReading && !self.voice.enabled { self.finishPage("読み上げを停止しました。") }
             if self.browserLookahead && self.running { self.updateBrowserPlayback(at: ProcessInfo.processInfo.systemUptime) }
             self.voice.updateLag()
-            if self.running, self.browserAudio != nil, self.browserWatchdog.timedOut(at: ProcessInfo.processInfo.systemUptime, lookahead: self.browserLookahead, bufferedAhead: self.inputLead ?? 0) {
+            if self.browserInputFinished && self.translateTask == nil && !self.voice.reading && self.voice.waiting == 0 {
+                let reason = self.pending.isEmpty ? "動画の翻訳が終了しました" : self.status
+                self.stop(reason: reason)
+                self.browserFinished = true
+            }
+            if self.running, self.browserAudio != nil, !self.browserInputEnding, self.browserWatchdog.timedOut(at: ProcessInfo.processInfo.systemUptime, lookahead: self.browserLookahead, bufferedAhead: self.inputLead ?? 0) {
                 self.stop(reason: "タブからの音声転送が止まったため停止しました")
             }
             let thermal = ProcessInfo.processInfo.thermalState.rawValue
             self.resourceStatus = "翻訳待ち \(self.pendingCount)件 · 熱状態 \(thermal)（0=通常）"
-            if self.running, self.browserAudio != nil, self.browserWatchdog.paused {
+            if self.running && self.browserEnded {
+                if !self.status.hasPrefix("翻訳停止：") { self.status = "動画終了・残りの翻訳を処理中" }
+            } else if self.running, self.browserAudio != nil, self.browserWatchdog.paused {
                 self.status = "動画の再生を待っています"
             } else if self.running && ProcessInfo.processInfo.systemUptime - self.lastSound > 15 {
                 self.status = "取得中・15秒以上音声未検出：一時停止／対象／権限を確認"
@@ -352,6 +365,8 @@ final class AppModel: ObservableObject {
         apple.cancel(); if !finishVoice { voice.enabled = false }
         activeSpeechID = nil
         browserLookahead = false; browserMediaStart = nil; browserVideoPosition = nil; browserClock = BrowserPlaybackClock()
+        browserEndTask?.cancel(); browserEndTask = nil
+        browserEnded = false; browserInputEnding = false; browserInputFinished = false
         voice.setVideoPosition(nil)
         for id in pending {
             if let i = lines.firstIndex(where: { $0.id == id }), lines[i].japanese == nil { lines[i].note = "停止：未翻訳・履歴に保存" }
@@ -453,7 +468,7 @@ final class AppModel: ObservableObject {
                     if BrowserPlaybackClock.isDue(mediaStart, at: browserVideoPosition) { subtitle = japanese }
                     logLine("japanese", lines[index])
                     pending.removeFirst(); pendingCount = pending.count
-                    let passages = mediaStart == nil ? [japanese] : CaptionPages.split(japanese)
+                    let passages = browserAudio != nil ? CaptionPages.split(japanese) : [japanese]
                     if !passages.isEmpty { voice.enqueue(id: id, passages: passages, mediaStart: mediaStart) }
                 } catch {
                     guard generation == token, !Task.isCancelled else { return }
@@ -814,7 +829,7 @@ final class AppModel: ObservableObject {
                       let raw = request["url"] as? String, raw.count <= 8000, let url = URL(string: raw),
                       ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw AppError.message("対象タブを確認してください") }
                 sharingPicker.deactivate(); selectedFilter = nil; systemTargetSelected = false; selected = 0
-                browserSession = key; browserSequence = 0; lastStopReason = nil
+                browserSession = key; browserSequence = 0; lastStopReason = nil; browserFinished = false
                 origin = nil; browserMediaStart = nil; browserVideoPosition = nil; browserClock = BrowserPlaybackClock()
                 browserLookahead = request["lookahead"] as? Bool == true
                 voice.setVideoPosition(nil)
@@ -878,6 +893,7 @@ final class AppModel: ObservableObject {
                 if let enabled = request["enabled"] as? Bool { voice.enabled = enabled } else { voice.enabled.toggle() }
                 return browserState()
             case "heartbeat":
+                if browserFinished { return ["ok": true, "finished": true] }
                 guard running, browserAudio != nil, let paused = request["paused"] as? Bool else { throw AppError.message("取得状態を確認してください") }
                 let now = ProcessInfo.processInfo.systemUptime
                 if browserLookahead {
@@ -886,10 +902,35 @@ final class AppModel: ObservableObject {
                         throw AppError.message("動画の再生時刻を確認できません。")
                     }
                     guard browserClock.update(serial: serial, position: position, paused: paused, at: now) else { return ["ok": true] }
-                    updateBrowserPlayback(at: now)
                 }
+                if request["ended"] as? Bool == true { browserEnded = true }
+                if browserLookahead { updateBrowserPlayback(at: now) }
+                else { voice.setVideoPosition(nil, ended: browserEnded, paused: paused) }
                 browserWatchdog.heartbeat(paused: paused, at: now)
-                if paused { status = "動画の再生を待っています" }
+                if paused && !browserEnded { status = "動画の再生を待っています" }
+                return ["ok": true]
+            case "endInput":
+                if browserInputEnding || browserFinished { return ["ok": true] }
+                guard running, let engine = speech, browserAudio != nil,
+                      request["nextSequence"] as? Int == browserSequence else {
+                    throw AppError.message("動画の最後の音声を確認できませんでした。")
+                }
+                browserEnded = true; browserInputEnding = true
+                if browserLookahead { updateBrowserPlayback(at: ProcessInfo.processInfo.systemUptime) }
+                else { voice.setVideoPosition(nil, ended: true) }
+                let token = generation
+                browserEndTask = Task { [weak self] in
+                    do {
+                        try await engine.finishInput()
+                        guard let self, !Task.isCancelled, self.generation == token else { return }
+                        for unit in self.assembler.flush(reason: "動画終了") { self.addUnit(unit) }
+                        self.bufferingEnglish = false
+                        self.browserInputFinished = true
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        self?.fail(error.localizedDescription, token: token)
+                    }
+                }
                 return ["ok": true]
             case "pcm":
                 guard running, let browserAudio else {
@@ -899,6 +940,7 @@ final class AppModel: ObservableObject {
                 guard let encoded = request["pcm"] as? String, encoded.count <= 24000,
                       let data = Data(base64Encoded: encoded), data.count == 16000 else { throw AppError.message("音声データの形式・サイズが一致しません。アプリと拡張を同じ版に更新し、ページを再読み込みしてください。") }
                 if seq < browserSequence { return ["ok": true] } // acknowledged retry, not duplicated input
+                guard !browserInputEnding else { throw AppError.message("動画の音声入力は終了しました。") }
                 guard seq == browserSequence else { stop(reason: "音声区間が欠けたため停止しました"); throw AppError.message("音声転送の順序が一致しません") }
                 if browserLookahead && seq == 0 {
                     guard let position = request["mediaStart"] as? Double, position.isFinite, position >= 0 else {
@@ -950,7 +992,7 @@ final class AppModel: ObservableObject {
         var result: [String: Any] = ["ok": true, "lookahead": browserLookahead, "preparedSpeech": voice.preparedCount,
          "running": running && browserAudio != nil, "preparing": busy && browserSession != nil && startTask != nil,
          "voiceEnabled": voice.enabled, "effectiveSpeed": voice.reading ? voice.effectiveSpeed : voice.speed,
-         "paused": browserWatchdog.paused, "message": status]
+         "paused": browserWatchdog.paused && !browserEnded, "ending": browserEnded, "message": status]
         if browserLookahead {
             result["speechLag"] = voice.lag
             if let inputLead { result["inputLead"] = inputLead }

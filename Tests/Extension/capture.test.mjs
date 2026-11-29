@@ -40,11 +40,11 @@ function fixture(src='https://example.test/video.mp4',failModule=false,needsGest
  vm.runInContext(source,context,{importModuleDynamically:async specifier=>{
   assert.equal(specifier,'safari-web-extension://test/hls-decoder.mjs');
   const module=new vm.SyntheticModule(['createHLSCapture'],function(){this.setExport('createHLSCapture',async options=>{
-    assert.equal(options.media,media);options.onBlock(new Float32Array(24000).fill(.25),48000,media.currentTime);
+    assert.equal(options.media,media);if(options.lookahead)assert.equal(options.lookahead,60);options.onBlock(new Float32Array(24000).fill(.25),48000,media.currentTime);
     return {stop:()=>{hlsStops++;},sampleRate:48000};
   });},{context});await module.link(()=>{});await module.evaluate();return module;
- }});return {releasePCM:()=>{held=false;releaseAck?.();},get hlsStops(){return hlsStops;},rawSend:request=>context.__rTranslateCaptureControlV4(request),send:async request=>{
-  const result=await context.__rTranslateCaptureControlV4(request);
+ }});return {releasePCM:()=>{held=false;releaseAck?.();},get hlsStops(){return hlsStops;},rawSend:request=>context.__rTranslateCaptureControlV5(request),send:async request=>{
+  const result=await context.__rTranslateCaptureControlV5(request);
   if(request.type!=='captureStart')return result;
   const deadline=Date.now()+3000;
   while(Date.now()<deadline){
@@ -194,7 +194,7 @@ test('recording lookahead sends the first PCM timestamp and pauses the video clo
 
 test('lookahead retries transient native transport failures without losing its PCM position',async()=>{
  const f=fixture('https://other.test/video.m3u8',false,false,{retryPCM:true});
- assert.equal((await f.send({type:'captureStart',index:0,session:'s',lookahead:true,aheadSeconds:120})).ok,true);
+ assert.equal((await f.send({type:'captureStart',index:0,session:'s',lookahead:true})).ok,true);
  for(let count=0;count<40&&f.packets.filter(p=>p.type==='pcm').length<2;count++)
   await new Promise(resolve=>setTimeout(resolve,20));
  const pcm=f.packets.filter(p=>p.type==='pcm');
@@ -203,4 +203,24 @@ test('lookahead retries transient native transport failures without losing its P
  assert.equal(pcm[0].mediaStart,pcm[1].mediaStart);
  assert.equal(f.packets.find(p=>p.type==='captureError'),undefined);
  await f.send({type:'captureStop',session:'s'});
+});
+
+test('a pause retains capture and natural video end flushes the trailing partial packet first', async()=>{
+ const f=fixture();
+ await f.send({type:'captureStart',index:0,session:'ending'});
+ const context=f.contexts[0];
+ for(let i=0;i<20;i++)context.processor.render([new Float32Array(128).fill(.5)]);
+ await f.emit('pause');
+ assert.equal(f.packets.some(packet=>packet.type==='captureInputEnded'),false);
+ f.media.ended=true;
+ await f.emit('ended');
+ await new Promise(resolve=>setImmediate(resolve));
+ const audio=f.packets.findIndex(packet=>packet.type==='pcm');
+ const end=f.packets.findIndex(packet=>packet.type==='captureInputEnded');
+ assert.ok(audio>=0 && end>audio);
+ assert.equal(f.packets[end].nextSequence,1);
+ const pcm=Buffer.from(f.packets[audio].pcm,'base64');
+ assert.ok(pcm.readInt16LE(0)>0);
+ assert.equal(pcm.readInt16LE(pcm.length-2),0);
+ await f.send({type:'captureStop',session:'ending'});
 });

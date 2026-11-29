@@ -6,7 +6,7 @@ Safariで再生する英語ウェビナーを、日本語字幕と日本語音�
 
 Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 
-1. [インストーラ RTranslate-v0.4.13-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.13/RTranslate-v0.4.13-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
+1. [インストーラ RTranslate-v0.4.14-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.14/RTranslate-v0.4.14-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
 
    <strong>注：個人開発版（未公証・仮署名）のため、初回はmacOSでこのインストーラを個別に許可する操作と、Safariの開発版拡張の許可が必要です。[スクリーンショット付きインストール手順](docs/INSTALL.md)を参照してください。</strong>
 
@@ -18,6 +18,12 @@ Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 更新通知後も完成済みのPKGで更新します。ワンクリック自動更新は未実装です。モデル・履歴・設定は引き継ぎます。起動中のR翻訳へはインストーラが通常終了を要求し、終了できなければ更新を中止します。[アップデートの手順](docs/INSTALL.md#アップデートするとき)も確認してください。
 
 旧名「Webinar Nihongo」からの更新では、同じアプリと確認できた旧版だけを復旧用に退避します。モデル・履歴・設定の保存場所は変わりません。
+
+## v0.4.14の変更
+
+- 動画が最後まで再生されたら、音声認識の末尾を確定し、残りを翻訳して読み上げてから自動で終了します。動画を途中で一時停止すると読み上げも待機します。R翻訳の停止ボタンでは処理を止められます。
+- 対応する録画HLSでは60秒先読みが標準です。日本語字幕も標準で表示します。先読み同期にはVOICEVOXを使用します。macOS標準音声や対象外の動画は通常取得で翻訳し、字幕は読み上げに合わせて表示します。
+- 翻訳方式と音声合成の選択をMacアプリの「設定 → モデル」にまとめました。
 
 ## v0.4.13の変更
 

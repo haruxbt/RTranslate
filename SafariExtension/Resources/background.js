@@ -71,7 +71,7 @@ async function status() {
     const value = await native('status',{session:active.session});
     if (!value.running && !value.preparing) { message=value.message; await stop(false); }
     const noAudio=!starting && value.running && value.message?.includes('音声未検出');
-    return {...value,ok:true,host,timelineVisible,timelineFullscreen,message:value.running&&value.lookahead&&!starting
+    return {...value,ok:true,host,timelineVisible,timelineFullscreen,message:value.ending?'動画終了・残りの翻訳を処理中':value.running&&value.lookahead&&!starting
       ?`${value.paused?'一時停止中':'先読み同期中'}・音声準備済み ${value.preparedSpeech ?? 0} 件${Number.isFinite(value.inputLead)?`・取得 ${Math.round(value.inputLead)}秒先`:''}`
       :value.running&&value.paused?'動画の再生を待っています':noAudio?'動画の音声が届いていません。':message || value.message};
   } catch (error) { return {ok:true,running:false,message:error.message}; }
@@ -104,8 +104,7 @@ async function stop(notify = true) {
   }
   const value=await status();return {...value,running:false,preparing:false,voiceEnabled:false};
 }
-async function start(lookahead,captions,aheadSeconds) {
-  const horizon=[25,60,120].includes(aheadSeconds)?aheadSeconds:60;
+async function start() {
   await restored;
   if (active) return status();
   if (pageStarting || (pageReader && (await pageStatus()).reading)) throw new Error('ページの読み上げを停止してから開始してください。');
@@ -113,22 +112,28 @@ async function start(lookahead,captions,aheadSeconds) {
   await api.scripting.executeScript({target:{tabId:tab.id,allFrames:true},files:['media-discovery.js']});
   const candidates=await api.scripting.executeScript({target:{tabId:tab.id,allFrames:true},func:() => {
     const media=globalThis.__rTranslateMedia();
-    return media.map((m,index)=>({index,playing:!m.paused&&!m.ended,area:m.getBoundingClientRect().width*m.getBoundingClientRect().height}));
+    return media.map((m,index)=>{
+      let hls=false;
+      try { hls=/\.m3u8$/i.test(new URL(m.currentSrc,location.href).pathname); } catch {}
+      return {index,hls,playing:!m.paused&&!m.ended,area:m.getBoundingClientRect().width*m.getBoundingClientRect().height};
+    });
   }});
   const list=candidates.flatMap(frame => (frame.result || []).map(media=>({...media,frameID:frame.frameId})));
   list.sort((a,b)=>Number(b.playing)-Number(a.playing)||b.area-a.area);
   if (!list.length) throw new Error('このタブで動画を見つけられません。動画のある教材を開いて再生してから、もう一度開始してください。埋め込み元へのアクセス許可が必要な場合もあります。');
   const picked=list[0], session=crypto.randomUUID();
-  active={tabID:tab.id,frameID:picked.frameID,index:picked.index,session,url:tab.url,...(lookahead?{lookahead:true,aheadSeconds:horizon,...(captions?{captions:true}:{})}:{})}; await save();
+  const target={tabID:tab.id,frameID:picked.frameID,index:picked.index,session,url:tab.url,captions:true};
+  active=target;
   starting=true; message='音声認識と日本語音声を準備しています…';
   try {
     const stored=await readStore('settings');
     const current=await native('playbackGet');
     const playback=settings(current.settings || stored.settings || {volume:60,speed:DEFAULT_SPEED,speaker:2});
-    if(lookahead && playback.speechEngine!=='VOICEVOX')throw new Error('先読み同期にはローカル音声を選んでください。');
+    const lookahead=picked.hls===true && playback.speechEngine==='VOICEVOX';
+    target.lookahead=lookahead;
+    await save();
     await native('start',{session,url:tab.url,title:tab.title || '',settings:playback,lookahead});
     // Keep this asynchronous task separate from the popup, which may close immediately.
-    const target=active;
     prepareCapture(target).catch(async error => { if(active?.session!==target.session)return; controlError=error.message; message=error.message; await stop(); });
     const panel=await timelineControl(tab.id,true).catch(error=>{
       if (active?.session===session && !controlError) controlError=error.message;
@@ -199,8 +204,8 @@ function pageLeft(tabID) {
 async function captureControl(target,type) {
   const [frame]=await api.scripting.executeScript({
     target:{tabId:target.tabID,frameIds:[target.frameID]},
-    func:request=>globalThis.__rTranslateCaptureControlV4?.(request),
-    args:[{type,session:target.session,index:target.index,...(target.lookahead?{lookahead:true,aheadSeconds:target.aheadSeconds,...(target.captions?{captions:true}:{})}:{})}]
+    func:request=>globalThis.__rTranslateCaptureControlV5?.(request),
+    args:[{type,session:target.session,index:target.index,...(target.lookahead?{lookahead:true}:{}),...(target.captions?{captions:true}:{})}]
   });
   return frame?.result;
 }
@@ -254,7 +259,18 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
       }
       if (request.type==='captureHeartbeat') {
         if (!active || sender.frameId!==active.frameID || request.session!==active.session || typeof request.paused!=='boolean') throw new Error('対象外の動画です。');
-        return await native('heartbeat',{session:active.session,paused:request.paused,...(active.lookahead?{clock:request.clock}:{})});
+        const session=active.session;
+        const reply=await native('heartbeat',{session,paused:request.paused,ended:request.ended===true,...(active.lookahead?{clock:request.clock}:{})});
+        if(reply.finished&&active?.session===session){
+          message='動画の翻訳が終了しました';
+          await stop(false);
+        }
+        return reply;
+      }
+      if (request.type==='captureInputEnded') {
+        if (!active || sender.frameId!==active.frameID || request.session!==active.session ||
+            !Number.isSafeInteger(request.nextSequence) || request.nextSequence<0) throw new Error('対象外の動画です。');
+        return native('endInput',{session:active.session,nextSequence:request.nextSequence});
       }
       if (request.type==='captureCaptions') {
         if (!active?.captions || sender.frameId!==active.frameID || request.session!==active.session) throw new Error('対象外の動画です。');
@@ -263,7 +279,7 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
       }
       if (request.type==='captureReady') {
         if (!active || sender.frameId!==active.frameID || request.session!==active.session) throw new Error('対象外の動画です。');
-        starting=false; message=active.lookahead?'録画の先読みと同期を実行中':'通常翻訳中（先読みOFF）'; return {ok:true};
+        starting=false; message=active.lookahead?'録画の先読みと同期を実行中':'翻訳中'; return {ok:true};
       }
       if (request.type==='captureAwaitGesture') {
         if (!active || sender.frameId!==active.frameID || request.session!==active.session) throw new Error('対象外の動画です。');
@@ -285,7 +301,7 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
         return {ok:true,words:words.slice(0,24)};
       }
       case 'status': return {...await status(),...(controlError?{error:controlError}:{}),storageNotice};
-      case 'start': controlError=''; return await start(request.lookahead===true,request.captions===true,request.aheadSeconds);
+      case 'start': controlError=''; return await start();
       case 'stop': controlError=''; message='停止しました'; return await stop();
       case 'voice':
         if (!active) throw new Error('先に翻訳を開始してください。');
@@ -305,11 +321,11 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
         return result;
       }
       case 'preview': {
-        const stored=await readStore('settings');
-        return native('preview',{settings:settings(stored.settings || {volume:60,speed:DEFAULT_SPEED,speaker:2})});
+        return native('preview');
       }
       case 'settings': {
-        const value=settings(request.value); await native('playbackSave',{settings:value});
+        const {backend,speechEngine,...value}=settings(request.value);
+        await native('playbackSave',{settings:value});
         await writeStore({settings:value});
         return {ok:true};
       }

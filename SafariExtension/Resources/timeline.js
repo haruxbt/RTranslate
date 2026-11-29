@@ -67,7 +67,8 @@
    if(lastSpeaking!==speaking){const old=rows.get(lastSpeaking);if(old){old.element.removeAttribute('aria-current');old.speaking.hidden=true;}lastSpeaking=speaking;}
    if(speaking)anchorID=speaking;else if(!anchorID&&rows.size)anchorID=rows.keys().next().value;
    const active=rows.get(speaking);if(active){active.element.setAttribute('aria-current','true');active.speaking.hidden=false;}
-   if(result.running&&result.lookahead){
+   if(result.ending)pending.textContent='動画終了・残りの翻訳を処理中';
+   else if(result.running&&result.lookahead){
     const parts=[`音声準備済み ${result.preparedSpeech ?? 0}件`];
     if(Number.isFinite(result.inputLead)){
      const lead=Math.round(result.inputLead);
