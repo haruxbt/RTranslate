@@ -8,19 +8,49 @@ const source = await readFile(new URL('../../SafariExtension/Resources/video-cap
 test('Japanese cues are ready before playback and removed when the capture ends', async () => {
   const cues = [];
   const calls = [];
+  const cueEvents = new Map();
   const track = {
     mode: 'disabled',
+    get activeCues() { return cues.filter(cue => cue.startTime <= 5 && cue.endTime > 5); },
     addCue(cue) { cues.push(cue); },
-    removeCue(cue) { cues.splice(cues.indexOf(cue), 1); }
+    removeCue(cue) { cues.splice(cues.indexOf(cue), 1); },
+    addEventListener(name, handler) { cueEvents.set(name, handler); },
+    removeEventListener(name) { cueEvents.delete(name); }
   };
   const root = {adoptedStyleSheets:[]};
+  const elements = new Map(), hostElements = [], documentEvents = new Map();
+  const createElement = tag => {
+    if (tag === 'canvas') return {getContext: () => ({
+      measureText: text => ({width: Array.from(text).length * 100})
+    })};
+    return {
+      tag, attributes: new Map(), children: [],
+      style: {setProperty(key, value) { this[key] = value; }},
+      setAttribute(key, value) { this.attributes.set(key, value); },
+      attachShadow() {
+        const shadow = createElement('shadow');
+        elements.set(this.id, shadow);
+        return shadow;
+      },
+      append(child) { this.children.push(child); },
+      replaceChildren(...children) { this.children = children; },
+      remove() { hostElements.splice(hostElements.indexOf(this), 1); }
+    };
+  };
+  const ownerDocument = {
+    defaultView: {addEventListener() {}, removeEventListener() {}},
+    documentElement: {append(child) { hostElements.push(child); }},
+    addEventListener(name, handler) { documentEvents.set(name, handler); },
+    removeEventListener(name) { documentEvents.delete(name); },
+    createElement
+  };
   const selectedVideo = {
     getRootNode: () => root,
-    ownerDocument: {createElement: () => ({getContext: () => ({
-      measureText: text => ({width: Array.from(text).length * 100})
-    })})},
-    getBoundingClientRect: () => ({width: 1280, height: 720}),
+    ownerDocument,
+    getBoundingClientRect: () => ({width:1280,height:720,left:0,bottom:720}),
     tagName: 'VIDEO', currentTime: 5,
+    addEventListener() {},
+    removeEventListener() {},
     addTextTrack(kind, label, language) {
       assert.equal(kind, 'subtitles');
       assert.equal(language, 'ja');
@@ -46,9 +76,13 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   vm.runInNewContext(source, context);
 
   const stop = context.__rTranslateVideoCaptionsV2(selectedVideo, 'capture');
-  assert.equal(track.mode, 'showing');
-  assert.match(root.adoptedStyleSheets[0].text, /video::cue\(#rtranslate-caption\) \{ line-height: 0\.95; white-space: pre-line; \}/);
+  assert.equal(track.mode, 'hidden');
+  assert.match(root.adoptedStyleSheets[0].text, /video::cue\(#rtranslate-caption\) \{ line-height: 1\.1; white-space: pre-line;/);
   assert.match(root.adoptedStyleSheets[0].text, /video::cue\(\.rtranslate-caption\) \{ font-size: 0\.6em; \}/);
+  const host = hostElements[0];
+  const [overlay] = elements.get(host.id).children;
+  assert.match(overlay.style.cssText, /gap:\.2em;padding:\.2em 1em/);
+  assert.match(overlay.style.cssText, /text-align:left/);
   resolveReply({ok:true, historySession:'live', cursor:2, rows:[
     {mediaStart:12, mediaEnd:12.5, japanese:'最初の字幕 <A>'},
     {mediaStart:13, mediaEnd:15, japanese:'次の字幕'}
@@ -56,8 +90,16 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(selectedVideo.currentTime, 5);
   assert.ok(cues.every(cue => cue.id === 'rtranslate-caption'));
+  for (const cue of cues) {
+    assert.equal(cue.size, 80);
+    assert.equal(cue.position, 10);
+    assert.equal(cue.align, 'left');
+    assert.equal(cue.line, 98);
+    assert.equal(cue.lineAlign, 'end');
+    assert.equal(cue.snapToLines, false);
+  }
   assert.deepEqual(cues.map(cue => [cue.startTime, cue.endTime, cue.text]), [
-    [12, 13, '<c.rtranslate-caption>最初の字幕 &lt;A&gt;</c>'], [13, 15, '<c.rtranslate-caption>次の字幕</c>']
+    [12, 13, '<c.rtranslate-caption>　最初の字幕 &lt;A&gt;</c>'], [13, 15, '<c.rtranslate-caption>　次の字幕</c>']
   ]);
 
   const updateSpeech = async (voiceEnabled, captionSpeech) => {
@@ -70,6 +112,9 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   await updateSpeech(true, '準備済みの前半');
   assert.equal(cues.length, 1);
   assert.match(cues[0].text, /準備済みの前半/);
+  assert.equal(host.style.width, '1024px');
+  assert.equal(host.style.top, '705.6px');
+  assert.deepEqual(Array.from(overlay.children, child => child.textContent), ['準備済みの前半']);
   await updateSpeech(true, '準備済みの後半');
   assert.equal(cues.length, 1);
   assert.match(cues[0].text, /準備済みの後半/);
@@ -82,9 +127,28 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   for (const text of longCaptions) {
     await updateSpeech(true, text);
     const caption = cues[0].text.replace(/<[^>]*>/g, '');
-    assert.equal(caption.split('\n').length, 2);
-    assert.equal(caption.replace('\n', ''), text);
+    const lines = caption.split('\n');
+    assert.equal(lines.length, 2);
+    assert.ok(lines.every(line => line.startsWith('　') && Array.from(line.trim()).length <= 30));
+    assert.equal(lines.map(line => line.trim()).join(''), text);
   }
+  const first = '資料をすべて担当者へ送付しました。';
+  const second = '回答では利用日時と連絡先を丁寧に説明しました。';
+  await updateSpeech(true, first + second);
+  const bySentence = cues[0].text.replace(/<[^>]*>/g, '').split('\n');
+  assert.deepEqual(bySentence, ['　' + first, '　' + second]);
+  assert.deepEqual(Array.from(overlay.children, child => child.textContent), [first, second]);
+  assert.equal(host.style.top, '705.6px');
+  ownerDocument.fullscreenElement = selectedVideo;
+  documentEvents.get('fullscreenchange')();
+  assert.equal(track.mode, 'showing');
+  assert.equal(host.style.display, 'none');
+  ownerDocument.fullscreenElement = null;
+  documentEvents.get('fullscreenchange')();
+  assert.equal(track.mode, 'hidden');
+  assert.equal(host.style.display, 'block');
+  await updateSpeech(true, '追加の資料を整理したあと、担当の部署へ提出して連絡します。');
+  assert.doesNotMatch(cues[0].text, /\n/);
   await updateSpeech(false, '');
   assert.equal(cues.length, 2);
   const pending = poll();
@@ -94,5 +158,7 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   resolveReply({ok:true, historySession:'live', cursor:3, rows:[{mediaStart:16,mediaEnd:18,japanese:'停止後'}]});
   await pending;
   assert.equal(track.mode, 'disabled');
+  assert.equal(hostElements.length, 0);
+  assert.equal(cueEvents.size, 0);
   assert.deepEqual(cues, []);
 });

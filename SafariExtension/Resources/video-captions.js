@@ -4,9 +4,11 @@
   const tracks = new WeakMap();
   const styledRoots = new WeakSet();
   const captionID = 'rtranslate-caption';
+  const captionWidth = 80;
+  const lineLimit = 30;
   // Safari lays out the line box using the cue itself, independently of the smaller text span.
   const cueStyle = `
-    video::cue(#${captionID}) { line-height: 0.95; white-space: pre-line; }
+    video::cue(#${captionID}) { line-height: 1.1; white-space: pre-line; background-color: rgba(0, 0, 0, 0.55); }
     video::cue(.${captionID}) { font-size: 0.6em; }
   `;
 
@@ -32,41 +34,139 @@
     try {
       track = tracks.get(media) ?? media.addTextTrack('subtitles', 'R翻訳 日本語', 'ja');
       tracks.set(media, track);
-      track.mode = 'showing';
+      track.mode = 'hidden';
     } catch { return; }
     try { styleCaptions(media); } catch { /* Keep the native track if styling is unavailable. */ }
+    const document = media.ownerDocument;
+    const sources = new WeakMap();
+    const frame = document.defaultView;
+    const overlay = document.createElement('div');
+    overlay.id = 'rtranslate-caption-overlay';
+    overlay.style.cssText = 'all:initial!important;position:fixed!important;z-index:2147483646!important;pointer-events:none!important';
+    overlay.setAttribute('lang', 'ja');
+    const box = document.createElement('div');
+    box.style.cssText = 'display:grid;gap:.2em;padding:.2em 1em;box-sizing:border-box;width:100%;' +
+      'color:white;background:rgba(0,0,0,.55);text-align:left;line-height:1.1;font-weight:400;' +
+      'font-family:sans-serif;text-shadow:0 1px 2px #000;white-space:pre';
+    const shadow = overlay.attachShadow({mode:'closed'});
+    shadow.append(box);
+    document.documentElement.append(overlay);
+
     let stopped = false, timer, cursor = 0, historySession = '', speechCue;
+    let lastPaint = '', lastGeometry = '', pageVisible = true;
     let followsSpeech = false, lastSpeech = '', emptyPolls = 0;
     const cues = [];
     const measure = media.ownerDocument?.createElement('canvas')?.getContext('2d');
-    const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja') : null;
-    function layout(text) {
+    const wordSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja') : null;
+    const characterSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja', {granularity:'grapheme'}) : null;
+    const particles = new Set(['は', 'が', 'を', 'に', 'へ', 'で', 'と', 'も', 'から', 'まで']);
+    const joinedWords = new Set(['の', 'て', 'いる', 'ます', 'です', 'する', 'こと', 'はず', 'べき', 'よう', ...particles]);
+
+    function layout(text, available = Infinity) {
       text = text.replace(/\s+/gu, ' ').trim();
-      if (!measure) return text;
-      // The visible video and the actual caption font may differ from the CSS box.
-      // Break earlier, and leave Safari's wrapping enabled as a fallback.
-      measure.font = '100px sans-serif';
-      if (measure.measureText(text).width <= 2750) return text;
-      const characters = Array.from(text);
-      const words = segmenter
-        ? new Set(Array.from(segmenter.segment(text), token => token.index))
-        : new Set();
-      let best = -Infinity, cut = 0, offset = 0;
+      const characters = characterSegmenter
+        ? Array.from(characterSegmenter.segment(text), ({segment}) => segment)
+        : Array.from(text);
+      if (measure) measure.font = '100px sans-serif';
+      const width = line => measure?.measureText(line).width ?? 0;
+      if (characters.length <= lineLimit && width(text) <= available) return [text];
+      const tokensBefore = new Map(), tokensAfter = new Map();
+      for (const token of wordSegmenter?.segment(text) ?? []) {
+        if (!token.isWordLike) continue;
+        tokensBefore.set(token.index + token.segment.length, token.segment);
+        tokensAfter.set(token.index, token.segment);
+      }
+      let best = -Infinity, offset = 0;
+      let lines = characters.length <= lineLimit ? [text] : [
+        characters.slice(0, lineLimit).join('').trimEnd(),
+        characters.slice(lineLimit).join('').trimStart()
+      ];
       for (let index = 1; index < characters.length; index++) {
         offset += characters[index - 1].length;
-        if (/^[、。！？…）」』,.;!?)]/u.test(characters[index])) continue;
-        const left = measure.measureText(text.slice(0, offset)).width;
-        const right = measure.measureText(text.slice(offset)).width;
-        const cost = Math.max(left, right) + (words.has(offset) ? 0 : 100);
-        if (-cost > best) { best = -cost; cut = offset; }
+        if (index > lineLimit || characters.length - index > lineLimit) continue;
+        const left = text.slice(0, offset).trimEnd(), right = text.slice(offset).trimStart();
+        if (/^[、。！？…）」』,.;!?)]/u.test(right) || /[「『（(]$/u.test(left)) continue;
+        const before = tokensBefore.get(offset), after = tokensAfter.get(offset);
+        const boundary = /[。！？!?][」』）)】”]*$/u.test(left) ? 4
+          : /[、，；;][」』）)】”]*$/u.test(left) ? 3
+          : (after && !joinedWords.has(after) && particles.has(before)) || characters[index - 1].trim() === '' ? 2
+          : before && after && !joinedWords.has(after) ? 1 : 0;
+        const leftWidth = width(left), rightWidth = width(right);
+        const fits = Math.max(leftWidth, rightWidth) <= available;
+        const score = (fits ? 1000 : 0) + boundary * 100 + index;
+        if (score > best) { best = score; lines = [left, right]; }
       }
-      return cut ? text.slice(0, cut).trimEnd() + '\n' + text.slice(cut).trimStart() : text;
+      return lines;
     }
+
     function makeCue(start, end, text) {
-      const cue = new VTTCue(start, end, `<c.${captionID}>${escapeCueText(layout(text))}</c>`);
+      const content = layout(text).map(line => '\u3000' + line).join('\n');
+      const cue = new VTTCue(start, end, `<c.${captionID}>${escapeCueText(content)}</c>`);
+      sources.set(cue, text);
       cue.id = captionID;
+      cue.size = captionWidth;
+      cue.position = (100 - captionWidth) / 2;
+      cue.positionAlign = 'line-left';
+      cue.align = 'left';
+      cue.snapToLines = false;
+      cue.line = 98;
+      cue.lineAlign = 'end';
       return cue;
     }
+
+    function render() {
+      if (stopped) return;
+      const presentation = media.webkitPresentationMode;
+      const native = Boolean(document.fullscreenElement || document.webkitFullscreenElement ||
+        media.webkitDisplayingFullscreen || presentation === 'fullscreen' || presentation === 'picture-in-picture');
+      if (track.mode !== 'disabled' && track.mode !== (native ? 'showing' : 'hidden'))
+        track.mode = native ? 'showing' : 'hidden';
+      const text = sources.get(track.activeCues?.[0]) || '';
+      const video = media.getBoundingClientRect();
+      if (!text || native || track.mode === 'disabled' || !pageVisible || !video.width || !video.height) {
+        overlay.style.setProperty('display', 'none', 'important');
+        return;
+      }
+      const width = video.width * captionWidth / 100;
+      const fontsize = Math.min(video.width, video.height) * .03;
+      const geometry = [video.left + (video.width - width) / 2, video.bottom - video.height * .02, width];
+      const position = geometry.join(',');
+      if (position !== lastGeometry) {
+        lastGeometry = position;
+        overlay.style.setProperty('left', geometry[0] + 'px', 'important');
+        overlay.style.setProperty('top', geometry[1] + 'px', 'important');
+        overlay.style.setProperty('width', width + 'px', 'important');
+        overlay.style.setProperty('transform', 'translateY(-100%)', 'important');
+      }
+      const paint = [text, width, fontsize].join('\0');
+      if (paint !== lastPaint) {
+        lastPaint = paint;
+        const lines = layout(text, width / fontsize * 100 - 200);
+        const longest = measure ? Math.max(...lines.map(line => measure.measureText(line).width)) : 0;
+        box.style.fontSize = Math.min(fontsize, width / (longest / 100 + 2)) + 'px';
+        box.replaceChildren(...lines.map(line => {
+          const element = document.createElement('div');
+          element.textContent = line;
+          return element;
+        }));
+      }
+      overlay.style.setProperty('display', 'block', 'important');
+    }
+    const mediaEvents = ['fullscreenchange', 'webkitpresentationmodechanged', 'webkitbeginfullscreen', 'webkitendfullscreen'];
+    const windowEvents = ['scroll', 'resize'];
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(render) : null;
+    const intersection = typeof IntersectionObserver === 'function' ? new IntersectionObserver(([entry]) => {
+      pageVisible = entry.isIntersecting;
+      render();
+    }) : null;
+    track.addEventListener('cuechange', render);
+    for (const event of mediaEvents) media.addEventListener(event, render);
+    for (const event of windowEvents) frame.addEventListener(event, render, {capture:true,passive:true});
+    document.addEventListener('fullscreenchange', render);
+    resize?.observe(media);
+    intersection?.observe(media);
+    render();
+
     function clear() {
       if (!followsSpeech) for (const cue of cues) track.removeCue(cue);
       cues.length = 0;
@@ -129,6 +229,7 @@
           track.addCue(speechCue);
           lastSpeech = reply.captionSpeech;
         }
+        render();
       } catch {
         // The caption track can outlive a transient connection failure.
       } finally {
@@ -141,6 +242,13 @@
       clearTimeout(timer);
       clear();
       track.mode = 'disabled';
+      track.removeEventListener('cuechange', render);
+      for (const event of mediaEvents) media.removeEventListener(event, render);
+      for (const event of windowEvents) frame.removeEventListener(event, render, true);
+      document.removeEventListener('fullscreenchange', render);
+      resize?.disconnect();
+      intersection?.disconnect();
+      overlay.remove();
     };
   };
 })();

@@ -6,7 +6,7 @@ Safariで再生する英語ウェビナーを、日本語字幕と日本語音�
 
 Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 
-1. [インストーラ RTranslate-v0.4.12-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.12/RTranslate-v0.4.12-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
+1. [インストーラ RTranslate-v0.4.13-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.13/RTranslate-v0.4.13-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
 
    <strong>注：個人開発版（未公証・仮署名）のため、初回はmacOSでこのインストーラを個別に許可する操作と、Safariの開発版拡張の許可が必要です。[スクリーンショット付きインストール手順](docs/INSTALL.md)を参照してください。</strong>
 
@@ -18,6 +18,12 @@ Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 更新通知後も完成済みのPKGで更新します。ワンクリック自動更新は未実装です。モデル・履歴・設定は引き継ぎます。起動中のR翻訳へはインストーラが通常終了を要求し、終了できなければ更新を中止します。[アップデートの手順](docs/INSTALL.md#アップデートするとき)も確認してください。
 
 旧名「Webinar Nihongo」からの更新では、同じアプリと確認できた旧版だけを復旧用に退避します。モデル・履歴・設定の保存場所は変わりません。
+
+## v0.4.13の変更
+
+- Safariの通常再生では字幕を動画幅の80%の帯に左寄せで表示します。左右に約1文字、上下と行間に約0.2文字分の余白を取り、1行と2行で帯の下端をそろえます。
+- 1行あたり最大30文字を目安に、句点、読点、文節の順に折り返します。動画の幅が狭い場合は収まる位置を選びます。
+- 全画面・ピクチャ・イン・ピクチャではSafariの標準字幕表示を使用します。
 
 ## v0.4.12の変更
 

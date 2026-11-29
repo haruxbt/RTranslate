@@ -17,6 +17,7 @@ public enum CaptionPages {
         let boundPrefixes: Set<Substring> = ["その", "この", "あの", "どの", "再", "非", "未", "各"]
         let hardLimit = 106 // A full-width character counts as two columns.
         let minimum = 38
+        let characterLimit = 60
         let sentences = "。！？!?"
         let clauses = "；;、，：:"
         let closing = "」』）”)】"
@@ -28,14 +29,15 @@ public enum CaptionPages {
         var start = 0
         while start < indices.count - 1 {
             let remaining = prefix.last! - prefix[start]
-            if remaining <= hardLimit {
+            if remaining <= hardLimit && indices.count - 1 - start <= characterLimit {
                 pages.append(String(text[indices[start]...]))
                 break
             }
             // Avoid a tiny last page by balancing the last two when possible.
-            let limit = min(hardLimit, remaining - minimum)
+            let limit = min(hardLimit, max(minimum, remaining - minimum))
             var end = start + 1
-            while end + 1 < indices.count && prefix[end + 1] - prefix[start] <= limit { end += 1 }
+            while end + 1 < indices.count && end - start < characterLimit
+                    && prefix[end + 1] - prefix[start] <= limit { end += 1 }
             var sentenceEnd: Int?, clauseEnd: Int?, phraseEnd: Int?, wordEnd: Int?
             for boundary in (start + 1)...end {
                 let width = prefix[boundary] - prefix[start]
