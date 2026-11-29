@@ -6,6 +6,7 @@
   const captionID = 'rtranslate-caption';
   const captionWidth = 80;
   const lineLimit = 30;
+  const inlineFontScale = 0.042;
   // Safari lays out the line box using the cue itself, independently of the smaller text span.
   const cueStyle = `
     video::cue(#${captionID}) { line-height: 1.1; white-space: pre-line; background-color: rgba(0, 0, 0, 0.55); }
@@ -128,15 +129,14 @@
         return;
       }
       const width = video.width * captionWidth / 100;
-      const fontsize = Math.min(video.width, video.height) * .03;
-      const geometry = [video.left + (video.width - width) / 2, video.bottom - video.height * .02, width];
+      const fontsize = Math.min(video.width, video.height) * inlineFontScale;
+      const geometry = [video.left + (video.width - width) / 2, frame.innerHeight - video.bottom + video.height * .02, width];
       const position = geometry.join(',');
       if (position !== lastGeometry) {
         lastGeometry = position;
         overlay.style.setProperty('left', geometry[0] + 'px', 'important');
-        overlay.style.setProperty('top', geometry[1] + 'px', 'important');
+        overlay.style.setProperty('bottom', geometry[1] + 'px', 'important');
         overlay.style.setProperty('width', width + 'px', 'important');
-        overlay.style.setProperty('transform', 'translateY(-100%)', 'important');
       }
       const paint = [text, width, fontsize].join('\0');
       if (paint !== lastPaint) {

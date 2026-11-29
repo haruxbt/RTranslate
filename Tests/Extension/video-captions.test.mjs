@@ -38,7 +38,7 @@ test('Japanese cues are ready before playback and removed when the capture ends'
     };
   };
   const ownerDocument = {
-    defaultView: {addEventListener() {}, removeEventListener() {}},
+    defaultView: {innerHeight:720, addEventListener() {}, removeEventListener() {}},
     documentElement: {append(child) { hostElements.push(child); }},
     addEventListener(name, handler) { documentEvents.set(name, handler); },
     removeEventListener(name) { documentEvents.delete(name); },
@@ -113,7 +113,8 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   assert.equal(cues.length, 1);
   assert.match(cues[0].text, /準備済みの前半/);
   assert.equal(host.style.width, '1024px');
-  assert.equal(host.style.top, '705.6px');
+  assert.equal(host.style.bottom, '14.4px');
+  assert.ok(Math.abs(parseFloat(overlay.style.fontSize) - 30.24) < .001);
   assert.deepEqual(Array.from(overlay.children, child => child.textContent), ['準備済みの前半']);
   await updateSpeech(true, '準備済みの後半');
   assert.equal(cues.length, 1);
@@ -138,7 +139,7 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   const bySentence = cues[0].text.replace(/<[^>]*>/g, '').split('\n');
   assert.deepEqual(bySentence, ['　' + first, '　' + second]);
   assert.deepEqual(Array.from(overlay.children, child => child.textContent), [first, second]);
-  assert.equal(host.style.top, '705.6px');
+  assert.equal(host.style.bottom, '14.4px');
   ownerDocument.fullscreenElement = selectedVideo;
   documentEvents.get('fullscreenchange')();
   assert.equal(track.mode, 'showing');
