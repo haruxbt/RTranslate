@@ -1,6 +1,6 @@
 # R翻訳 / RTranslate のインストール
 
-[READMEへ戻る](../README.md) · [インストーラをダウンロード](https://github.com/haruxbt/RTranslate/releases/download/v0.4.14/RTranslate-v0.4.14-macOS-arm64.pkg) · [ほかのバージョン](https://github.com/haruxbt/RTranslate/releases)
+[READMEへ戻る](../README.md) · [インストーラをダウンロード](https://github.com/haruxbt/RTranslate/releases/download/v0.4.15/RTranslate-v0.4.15-macOS-arm64.pkg) · [ほかのバージョン](https://github.com/haruxbt/RTranslate/releases)
 
 Apple Silicon（Mシリーズ）・macOS 26以降が対象です。ソースのビルドやXcodeの導入は不要です。このページの画面例はv0.3.8です。macOS・Safariのバージョンにより、文言や配置が異なる場合があります。
 
@@ -8,7 +8,7 @@ Apple Silicon（Mシリーズ）・macOS 26以降が対象です。ソースの�
 
 ## 1. PKGを開き、警告は「完了」で閉じる
 
-ダウンロードした <strong>RTranslate-v0.4.14-macOS-arm64.pkg</strong> をダブルクリックします。
+ダウンロードした <strong>RTranslate-v0.4.15-macOS-arm64.pkg</strong> をダブルクリックします。
 
 「開いていません」「検証できませんでした」という警告が出たら、<strong>「完了」</strong>をクリックします。ここではまだインストールは始まっていません。<strong>「ゴミ箱に入れる」は選ばず、PKGを残してください。</strong>
 
@@ -71,6 +71,12 @@ Safariを開き、メニューバーの <strong>「Safari → 設定…」</stro
 Safariの翻訳を停止してから進めると確実です。インストーラは起動中のR翻訳へ通常終了を要求します。終了できない場合は更新を中止するので、SafariとR翻訳を終了して再実行してください。自動で強制終了はしません。
 
 すでに拡張が有効なら、更新のたびにSafari設定を変更する必要はありません。利用者のAirでは、v0.3.6稼働中からv0.3.7へ更新し、再許可・拡張の再指定なしで継続利用できたことを確認しています。Safari自体を終了・再起動すると試験用許可がリセットされるため、拡張が表示されない場合は手順3・4を確認してください。
+
+## 旧データを整理するとき
+
+1. v0.4.15以降をインストールしてR翻訳を起動し、「設定 → 履歴」で保存件数を確認します。内容は「履歴を書き出す」で確認できます。移行後の保存先は `~/Library/Application Support/RTranslate/History/history.json` です。
+2. Finderで ⌘⇧G を押し、`~/Library/Application Support/WebinarNihongo` を開きます。フォルダが空ならゴミ箱に移せます。旧 `history.json` が残っていたら、移行結果を確認できるまで保管してください。
+3. R翻訳の「設定 → 辞書」で「共通辞書を更新」を押します。更新に成功したら、RSpeechを終了し、Finderの ⌘⇧G で `~/Library/Application Support/RSpeech` を開き、`common-dictionary.json` だけをゴミ箱に移せます。このファイルはRSpeechの共通辞書キャッシュで、RSpeechを使うと再作成されることがあります。
 
 ## 途中で進めなくなったら
 

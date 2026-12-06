@@ -32,7 +32,41 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         checks.testDictionaryRowEditing()
         checks.testPageReadingChunks()
         checks.testCaptionPages()
-        print("PASS: 26 pipeline checks")
+        checks.testHistoryStorageMigration()
+        print("PASS: 27 pipeline checks")
+    }
+    func testHistoryStorageMigration() {
+        let fm = FileManager.default
+        let support = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: support) }
+        let legacy = support.appendingPathComponent("WebinarNihongo/history.json")
+        let destination = HistoryStorage.current(in: support)
+        let original = TranscriptLine(english: "First", audioEnd: nil, finalAt: 1)
+        let later = TranscriptLine(english: "Second", audioEnd: nil, finalAt: 2)
+        do {
+            try fm.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode([original])
+            try data.write(to: legacy)
+            try HistoryStorage.migrate(in: support)
+            XCTAssertFalse(fm.fileExists(atPath: legacy.path))
+            XCTAssertEqual(try Data(contentsOf: destination), data)
+            try JSONEncoder().encode([original, later]).write(to: legacy)
+            try HistoryStorage.migrate(in: support)
+            try HistoryStorage.migrate(in: support)
+            let migrated = try JSONDecoder().decode([TranscriptLine].self, from: Data(contentsOf: destination))
+            XCTAssertEqual(migrated.map(\.id), [original.id, later.id])
+            XCTAssertFalse(fm.fileExists(atPath: legacy.path))
+            let archives = try fm.contentsOfDirectory(at: destination.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            XCTAssertEqual(archives.filter { $0.lastPathComponent.hasPrefix("legacy-") }.count, 1)
+            try Data("invalid".utf8).write(to: legacy)
+            do {
+                try HistoryStorage.migrate(in: support)
+                preconditionFailure("Invalid legacy file cannot be moved")
+            } catch {
+                XCTAssertTrue(fm.fileExists(atPath: legacy.path))
+                XCTAssertEqual(try JSONDecoder().decode([TranscriptLine].self, from: Data(contentsOf: destination)).count, 2)
+            }
+        } catch { preconditionFailure("History migration failed: \(error)") }
     }
     func testCaptionPages() {
         let sample = "したがって、AIによって、ITセキュリティの専門家を含め、あらゆるチームがより少ないリソースでより多くの成果を上げることが間違いなく可能になるでしょう。"

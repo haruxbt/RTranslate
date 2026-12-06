@@ -6,7 +6,7 @@ Safariで再生する英語ウェビナーを、日本語字幕と日本語音�
 
 Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 
-1. [インストーラ RTranslate-v0.4.14-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.14/RTranslate-v0.4.14-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
+1. [インストーラ RTranslate-v0.4.14-macOS-arm64.pkg](https://github.com/haruxbt/RTranslate/releases/download/v0.4.15/RTranslate-v0.4.15-macOS-arm64.pkg) をダウンロードします。その他の版は[Releases](https://github.com/haruxbt/RTranslate/releases)で確認できます。
 
    <strong>注：個人開発版（未公証・仮署名）のため、初回はmacOSでこのインストーラを個別に許可する操作と、Safariの開発版拡張の許可が必要です。[スクリーンショット付きインストール手順](docs/INSTALL.md)を参照してください。</strong>
 
@@ -17,7 +17,11 @@ Apple Silicon（Mシリーズ）・macOS 26以降が対象です。
 
 更新通知後も完成済みのPKGで更新します。ワンクリック自動更新は未実装です。モデル・履歴・設定は引き継ぎます。起動中のR翻訳へはインストーラが通常終了を要求し、終了できなければ更新を中止します。[アップデートの手順](docs/INSTALL.md#アップデートするとき)も確認してください。
 
-旧名「Webinar Nihongo」からの更新では、同じアプリと確認できた旧版だけを復旧用に退避します。モデル・履歴・設定の保存場所は変わりません。
+旧名「Webinar Nihongo」からの更新では、同じアプリと確認できた旧版だけを復旧用に退避します。v0.4.15以降は初回起動時に旧フォルダの翻訳履歴をRTranslateの保存先に移します。
+
+## v0.4.15の変更
+
+- 旧 `WebinarNihongo/history.json` を初回起動時に `RTranslate/History/history.json` へ移行します。[旧データの整理手順](docs/INSTALL.md#旧データを整理するとき)を参照してください。
 
 ## v0.4.14の変更
 

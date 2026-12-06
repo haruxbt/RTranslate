@@ -83,8 +83,8 @@ final class AppModel: ObservableObject {
     @Published var activeSpeechID: UUID?
     private var historyDirty = false
     private var historyTicks = 0
-    private let historyURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("WebinarNihongo/history.json")
+    private let historyURL = HistoryStorage.current(in: FileManager.default.urls(
+        for: .applicationSupportDirectory, in: .userDomainMask)[0])
     @Published var backend = UserDefaults.standard.string(forKey: "translationBackend") ?? "PLaMo" {
         didSet { UserDefaults.standard.set(backend, forKey: "translationBackend") }
     }
@@ -153,13 +153,19 @@ final class AppModel: ObservableObject {
             if self.pageReading { self.finishPage("ページの読み上げに失敗しました。\(message)") }
             else { self.stop(reason: "読み上げエラー：\(message)。未読は履歴に残しています。") }
         }
+        do {
+            try HistoryStorage.migrate(in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
+        } catch {
+            historyState = "旧履歴を移行できませんでした。元のファイルを保護するため自動保存を停止しました。"
+            historyWritable = false
+        }
         if FileManager.default.fileExists(atPath: historyURL.path) {
             do {
                 let saved = try JSONDecoder().decode([TranscriptLine].self, from: Data(contentsOf: historyURL))
                 lines = HistoryRetention.retained(saved)
                 if let latest = lines.last(where: { $0.japanese != nil }) { subtitle = latest.japanese! }
                 historyDirty = saved.count != lines.count || saved.contains(where: { $0.createdAt == nil })
-                historyState = "保存済みの履歴 \(lines.count)件 · 3か月保持"
+                if historyWritable { historyState = "保存済みの履歴 \(lines.count)件 · 3か月保持" }
                 persistHistory()
             } catch { historyState = "履歴を読み込めません。既存ファイルを保護するため自動保存を停止しました"; historyWritable = false }
         }
