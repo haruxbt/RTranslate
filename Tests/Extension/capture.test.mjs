@@ -5,7 +5,7 @@ const workletSource=await fs.readFile(new URL('../../SafariExtension/Resources/a
 function fixture(src='https://example.test/video.mp4',failModule=false,needsGesture=false,options={}){
  let held=true,releaseAck,pcmAttempts=0;
  const contexts=[],packets=[],modules=new Map(),timers=new Set();const events=new Map(),fetches=[];let cors=null;
- const media={currentSrc:src,currentTime:17,paused:true,loadCount:0,mediaKeys:options.protected?{}:null,
+ const media={currentSrc:src,currentTime:17,paused:true,readyState:4,loadCount:0,mediaKeys:options.protected?{}:null,
   getAttribute:()=>cors,setAttribute:(_key,value)=>{cors=value;},removeAttribute:()=>{cors=null;},
   addEventListener:(name,listener)=>{if(!events.has(name))events.set(name,new Set());events.get(name).add(listener);},
   removeEventListener:(name,listener)=>events.get(name)?.delete(listener),
@@ -83,13 +83,13 @@ test('worklet loading failure leaves the media route untouched',async()=>{
  const f=fixture(undefined,true);assert.equal((await f.send({type:'captureStart',index:0,session:'s'})).ok,false);
  assert.equal(f.contexts[0].connections.length,0);assert.equal(f.contexts[0].state,'closed');assert.equal(f.modules.size,0);
 });
-test('delivery delay up to two seconds is tolerated; greater delay stops explicitly',async()=>{
+test('temporary Safari delivery delays are tolerated up to the bounded eight-second limit',async()=>{
  const f=fixture();await f.send({type:'captureStart',index:0,session:'s'});
- const context=f.contexts[0],processor=context.processor;context.currentTime=1.5;
+ const context=f.contexts[0],processor=context.processor;context.currentTime=3;
  processor.port.onmessage({data:{sequence:0,samples:new Float32Array(4096),frameEnd:4096}});
- assert.notEqual(processor.port.onmessage,null);context.currentTime=3;
+ assert.notEqual(processor.port.onmessage,null);context.currentTime=9;
  processor.port.onmessage({data:{sequence:1,samples:new Float32Array(4096),frameEnd:8192}});
- await new Promise(resolve=>setImmediate(resolve));assert.ok(f.packets.some(p=>p.type==='captureError'&&p.error.includes('2秒')));
+ await new Promise(resolve=>setImmediate(resolve));assert.ok(f.packets.some(p=>p.type==='captureError'&&p.error.includes('8秒')));
 });
 
 test('Safari gesture gate waits for a trusted page click without touching original audio',async()=>{
@@ -189,12 +189,18 @@ test('recording lookahead sends the first PCM timestamp and pauses the video clo
  await f.emit('waiting');
  assert.equal(f.packets.at(-1).paused,true);
  assert.equal(f.packets.at(-1).clock.position,18);
+ // Safari can deliver timeupdate after backgrounding without another playing event.
+ f.media.currentTime=19;await f.emit('timeupdate');
+ assert.equal(f.packets.at(-1).paused,false);
+ assert.equal(f.packets.at(-1).clock.position,19);
+ f.media.paused=true;await f.emit('pause');
+ assert.equal(f.packets.at(-1).paused,true);
  await f.send({type:'captureStop',session:'future'});
 });
 
-test('lookahead retries transient native transport failures without losing its PCM position',async()=>{
+for(const lookahead of [false,true])test(`capture retries transient native transport failures (lookahead=${lookahead})`,async()=>{
  const f=fixture('https://other.test/video.m3u8',false,false,{retryPCM:true});
- assert.equal((await f.send({type:'captureStart',index:0,session:'s',lookahead:true})).ok,true);
+ assert.equal((await f.send({type:'captureStart',index:0,session:'s',lookahead})).ok,true);
  for(let count=0;count<40&&f.packets.filter(p=>p.type==='pcm').length<2;count++)
   await new Promise(resolve=>setTimeout(resolve,20));
  const pcm=f.packets.filter(p=>p.type==='pcm');

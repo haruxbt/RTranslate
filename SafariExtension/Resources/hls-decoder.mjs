@@ -18,6 +18,7 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,onEnd,isAc
     startPosition:requestedStart,maxBufferLength:lookahead?30:10,maxMaxBufferLength:lookahead?40:20,maxBufferSize:10*1024*1024,backBufferLength:0,debug:false});
   hls.autoLevelCapping=0;
   let timer,timeout,previousEnd=null,endFlushing=false,sourceFlushed=false,lastPump=performance.now()-100;
+  let bufferedToEnd=false,playPending=false,nextPlayAttempt=0;
   function stop() {
     if(!active)return;active=false;clearInterval(timer);clearTimeout(timeout);
     media.removeEventListener('timeupdate',pump);
@@ -30,7 +31,25 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,onEnd,isAc
     const error=new Error(message);rejectReady(error);if(wasReady)onError(message);
   }
   function seek(){if(media.ended||endFlushing)return;fail('再生位置が変わりました。新しい位置で翻訳開始を押してください。');}
-  function play(){if(active&&!stalled&&!clone.ended)clone.play().catch(()=>fail('音声用の読み込みを再開できませんでした。'));}
+  function play(){
+    if(!active||stalled||clone.ended||playPending||performance.now()<nextPlayAttempt)return;
+    playPending=true;
+    nextPlayAttempt=performance.now()+2000;
+    // Safari may reject muted playback while the page is hidden. HLS buffering
+    // and AAC extraction can continue while the element is paused.
+    clone.play().catch(()=>{}).finally(()=>{playPending=false;});
+  }
+  function advanceBufferedInput(){
+    if(previousEnd===null||!clone.paused||clone.seeking||!clone.buffered)return;
+    for(let i=0;i<clone.buffered.length;i++){
+      const start=clone.buffered.start(i),end=clone.buffered.end(i);
+      const position=Math.min(previousEnd,end-.1);
+      if(position>=start&&position>clone.currentTime+1){
+        clone.currentTime=position;
+        return;
+      }
+    }
+  }
   function pause(){if(!lookahead&&!media.ended){clone.pause();hls.stopLoad();stalled=true;}}
   function speed(){clone.playbackRate=lookahead?2:media.playbackRate;}
   file.onError=()=>fail('HLS音声データを解析できませんでした。');
@@ -82,6 +101,7 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,onEnd,isAc
     try{const buffer=data.data.slice().buffer;buffer.fileStart=offset;offset+=buffer.byteLength;file.appendBuffer(buffer);}
     catch{fail('HLS音声の読み込みに失敗しました。');}
   });
+  hls.on(Hls.Events.BUFFERED_TO_END,()=>{bufferedToEnd=true;});
   hls.on(Hls.Events.LEVEL_LOADED,(_event,data)=>{if(data.details.live)fail('ライブHLSの音声取得は現在未対応です。');});
   hls.on(Hls.Events.ERROR,(_event,data)=>{if(data.fatal)fail('HLS音声を取得できません。配信元のアクセス許可または音声形式を確認してください。');});
   media.addEventListener('seeking',seek);media.addEventListener('play',play);media.addEventListener('pause',pause);media.addEventListener('ratechange',speed);
@@ -101,7 +121,8 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,onEnd,isAc
       if(lookahead)clone.pause();
       stalled=true;
     }
-    else if(ahead<6&&mayLoad&&stalled&&!clone.ended){hls.startLoad(-1);clone.play().catch(()=>{});stalled=false;}
+    else if(ahead<6&&mayLoad&&stalled&&!clone.ended&&!bufferedToEnd){hls.startLoad(-1);stalled=false;}
+    if(mayLoad&&!stalled&&clone.paused&&!bufferedToEnd)play();
     // Safari can coalesce timers while playing behind another window. Budget
     // for actual elapsed time, with a ceiling for the bridge's packet queue.
     let budget=Math.floor(rate*Math.min(2,2*elapsed));
@@ -115,7 +136,8 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,onEnd,isAc
       block.used+=available;queuedFrames-=available;budget-=available;previousEnd=start+available/rate;
       if(block.used===block.samples.length)queue.shift();
     }
-    if(media.ended&&clone.ended&&!endFlushing){
+    if(mayLoad)advanceBufferedInput();
+    if(media.ended&&(clone.ended||bufferedToEnd)&&!endFlushing){
       endFlushing=true;
       decoder.flush().then(()=>{sourceFlushed=true;pump();},
         ()=>fail('動画の最後の音声をデコードできませんでした。'));
@@ -128,6 +150,6 @@ export async function createHLSCapture({media,url,Hls,onBlock,onError,onEnd,isAc
   media.addEventListener('timeupdate',pump);
   timer=setInterval(pump,100);
   timeout=setTimeout(()=>fail('HLS音声を準備できませんでした。'),25000);
-  speed();hls.loadSource(url);hls.attachMedia(clone);clone.play().catch(()=>fail('音声用の読み込みを開始できませんでした。'));
+  speed();hls.loadSource(url);hls.attachMedia(clone);if(lookahead||!media.paused)play();
   return readiness;
 }

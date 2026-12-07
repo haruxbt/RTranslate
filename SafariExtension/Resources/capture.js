@@ -112,7 +112,7 @@
       try{await api.runtime.sendMessage({type:'captureError',session:run.session,error});}catch{}
     }
     async function sendInput(message) {
-      const attempts=lookahead?7:2;
+      const attempts=7;
       let response;
       for(let attempt=0;attempt<attempts&&!run.stopped;attempt++){
         try {
@@ -120,7 +120,7 @@
           if(response?.ok)return;
           if(response?.error&&!response.retryable)break;
         }catch{}
-        if(lookahead&&attempt+1<attempts)await new Promise(resolve=>setTimeout(resolve,Math.min(1600,200*2**attempt)));
+        if(attempt+1<attempts)await new Promise(resolve=>setTimeout(resolve,Math.min(1600,200*2**attempt)));
       }
       if(!run.stopped)throw new Error(response?.error || '音声をMacへ送れませんでした。');
     }
@@ -164,7 +164,7 @@
     return run;
   }
   function monitorPlayback(run,media,lookahead=false) {
-    let sending=false, pending=false, serial=0, waiting=false, lastBeat=-Infinity;
+    let sending=false, pending=false, serial=0, waiting=false, lastBeat=-Infinity, waitingAt=0;
     async function beat(){
       if(run.stopped)return;
       if(sending){pending=true;return;}
@@ -186,11 +186,14 @@
     handlers.set('ended',()=>{void beat();run.onEnded?.();});
     if(lookahead){
       handlers.set('timeupdate',()=>{
-        if(performance.now()-lastBeat>=450)void beat();
+        const resumed=waiting&&!media.seeking&&media.readyState>=3&&media.currentTime>waitingAt;
+        if(resumed)waiting=false;
+        if(resumed||performance.now()-lastBeat>=450)void beat();
       });
-      handlers.set('waiting',()=>{waiting=true;void beat();});
+      const wait=()=>{waiting=true;waitingAt=media.currentTime;void beat();};
+      handlers.set('waiting',wait);
       handlers.set('playing',()=>{waiting=false;void beat();});
-      handlers.set('seeking',()=>{waiting=true;void beat();});
+      handlers.set('seeking',wait);
     }
     for(const [name,handler] of handlers)media.addEventListener(name,handler);
     const timer=setInterval(beat,lookahead?500:2000);
@@ -259,8 +262,8 @@
           (block.partial ? block.samples.length<=0 || block.samples.length>=4096 : block.samples.length!==4096)) {
         run.fail('タブの音声データに欠落を検出したため停止しました。'); return;
       }
-      if(!block.partial&&graph.context.currentTime-block.frameEnd/graph.context.sampleRate>2) {
-        run.fail('タブの音声処理が2秒以上遅れたため停止しました。'); return;
+      if(!block.partial&&graph.context.currentTime-block.frameEnd/graph.context.sampleRate>8) {
+        run.fail('タブの音声処理が8秒以上遅れたため停止しました。'); return;
       }
       run.pushPCM(block.samples,graph.context.sampleRate);
     };

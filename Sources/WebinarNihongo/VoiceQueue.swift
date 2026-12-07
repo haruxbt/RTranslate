@@ -138,7 +138,9 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
     }
     private func syncPlayer(for job: Job) {
         guard let player else { return }
-        guard !videoPaused, videoEnded || BrowserPlaybackClock.isDue(job.mediaStart, at: videoPosition) else {
+        // A delayed clock update can hold the next passage. An already-started
+        // passage only pauses for a reported pause or stall in the original video.
+        guard !videoPaused, announcedPlayback || videoEnded || BrowserPlaybackClock.isDue(job.mediaStart, at: videoPosition) else {
             player.pause()
             return
         }

@@ -11,6 +11,7 @@ for (const lookahead of [0,60]) test(
   let pump;
   let decoderOutput, clone, ended = 0;
   let capturedFrames = 0;
+  const hlsEvents = new Map();
   let accepting = true, failure, firstStart;
   const callbacks = new Map();
   const media = {
@@ -27,8 +28,8 @@ for (const lookahead of [0,60]) test(
   };
   class Hls {
     static isSupported() { return true; }
-    static Events = {BUFFER_APPENDING: 1, LEVEL_LOADED: 2, ERROR: 3};
-    on() {}
+    static Events = {BUFFER_APPENDING: 1, LEVEL_LOADED: 2, ERROR: 3, BUFFERED_TO_END: 4};
+    on(event, callback) { hlsEvents.set(event, callback); }
     loadSource() {}
     attachMedia() {}
     stopLoad() {}
@@ -40,7 +41,16 @@ for (const lookahead of [0,60]) test(
     setInterval: callback => { pump = callback; },
     clearInterval() {}, setTimeout() {}, clearTimeout() {},
     document: {
-      createElement: tag => { const element={style:{}, attachShadow:() => ({append(){}}), async play(){}, pause(){}, remove(){}}; if(tag==='video')clone=element; return element; },
+      createElement: tag => {
+        const element={
+          style:{}, attachShadow:() => ({append(){}}), paused:true, currentTime:0,
+          buffered:{length:1,start:()=>0,end:()=>20},
+          async play(){throw new Error('Safari blocked silent background playback');},
+          pause(){}, remove(){}
+        };
+        if(tag==='video')clone=element;
+        return element;
+      },
       documentElement: {append(){}}
     },
     AudioDecoder: class {
@@ -103,7 +113,11 @@ for (const lookahead of [0,60]) test(
   media.currentTime = 11;
   callbacks.get('timeupdate')();
   assert.equal(capturedFrames, 176000);
-  media.ended=true;clone.ended=true;
+  assert.equal(clone.paused,true);
+  assert.ok(clone.currentTime>8); // buffer can advance without playing the auxiliary element
+  assert.equal(failure,undefined);
+  media.ended=true;
+  hlsEvents.get(Hls.Events.BUFFERED_TO_END)();
   milliseconds=12000;pump();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(capturedFrames,208000);

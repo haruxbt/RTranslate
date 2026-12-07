@@ -36,6 +36,7 @@ final class AppModel: ObservableObject {
     private var browserHistoryID: UUID?
     private var browserPageURL: String?
     private var browserAudio: AudioBridge?
+    private var browserActivity: NSObjectProtocol?
     private var browserSequence = 0
     private var browserLookahead = false
     private var browserEnded = false
@@ -61,7 +62,8 @@ final class AppModel: ObservableObject {
                 BrowserPlaybackClock.isDue($0.mediaStart, at: position)
             })?.japanese, subtitle != latest { subtitle = latest }
         }
-        voice.setVideoPosition(browserClock.playingPosition(at: now), ended: browserEnded)
+        voice.setVideoPosition(browserClock.playingPosition(at: now), ended: browserEnded,
+                               paused: browserClock.paused)
     }
     private var browserWatchdog = BrowserInputWatchdog(now: ProcessInfo.processInfo.systemUptime)
 
@@ -380,6 +382,10 @@ final class AppModel: ObservableObject {
         pending = []; pendingCount = 0; partial = ""; audioLevel = 0
         let oldCapture = capture, oldSpeech = speech
         capture = nil; speech = nil; browserAudio = nil; running = false; busy = true
+        if let activity = browserActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            browserActivity = nil
+        }
         Task {
             await oldCapture?.stop(); await oldSpeech?.stop(); await ocr.reset()
             busy = false
@@ -880,6 +886,8 @@ final class AppModel: ObservableObject {
                             if level > 0.002 { self.lastSound = ProcessInfo.processInfo.systemUptime; self.status = "タブ音声を取得中" }
                         } }
                         browserAudio = bridge; browserWatchdog = BrowserInputWatchdog(now: ProcessInfo.processInfo.systemUptime)
+                        browserActivity = ProcessInfo.processInfo.beginActivity(
+                            options: .userInitiatedAllowingIdleSystemSleep, reason: "Safari translation audio capture")
                         running = true; busy = false; status = "タブ音声を待っています"
                     } catch {
                         await engine.stop()
