@@ -6,7 +6,9 @@ async function fixture(options={}){
  let model={running:false,voiceEnabled:false,timelineVisible:false,host:'example.test',effectiveSpeed:1.75};
  const context=vm.createContext({document:{getElementById:get,createElement:()=>new Element(),body:{dataset:{}}},setInterval(){},close(){closes++;},console,browser:{storage:{local:{get:async()=>{if(options.storageFails)throw Error('invalid schema version');return {settings:{speaker:14,volume:80,speed:1.2,autoSpeed:false}};}}},runtime:{sendMessage:async request=>{
   calls.push(request);if(request.type==='start')Object.assign(model,{running:true,voiceEnabled:true,timelineVisible:true});
-  if(request.type==='stop')Object.assign(model,{running:false,voiceEnabled:false});
+  if(request.type==='stop')Object.assign(model,{running:false,voiceEnabled:false,slides:false});
+  model.slideAvailable=model.running;
+  if(request.type==='slideToggle')Object.assign(model,{slides:request.enabled,slideMessage:request.enabled?'スライドを翻訳中…':''});
   if(request.type==='voice')model.voiceEnabled=request.enabled;if(request.type==='timeline')model.timelineVisible=request.visible;
   if(request.type==='pageStart')return {ok:true,reading:true};
   if(request.type==='pageStop')return {ok:true,reading:false};
@@ -84,4 +86,20 @@ test('page mode defaults to Japanese translation and can still read original tex
  g('page-mode').value='original';
  await g('page-read').onclick();
  assert.equal(f.calls.filter(x=>x.type==='pageStart').at(-1).mode,'original');
+});
+
+test('slide translation has an independent switch with its own status',async()=>{
+ const {get,calls}=await fixture(), slide=get('slide-toggle');
+ assert.equal(slide.disabled,true);
+ await get('translate').onclick();
+ assert.equal(slide.disabled,false);
+ assert.equal(slide.attributes['aria-checked'],'false');
+ await slide.onclick();
+ assert.equal(slide.attributes['aria-checked'],'true');
+ assert.equal(get('slide-status').textContent,'スライドを翻訳中…');
+ await slide.onclick();
+ assert.equal(slide.attributes['aria-checked'],'false');
+ assert.equal(get('slide-status').hidden,true);
+ assert.deepEqual(calls.filter(c=>c.type==='slideToggle').map(c=>c.enabled),[true,false]);
+ assert.equal(get('timeline').attributes['aria-checked'],'true');
 });

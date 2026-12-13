@@ -285,10 +285,11 @@
     if(request.type==='slideToggle') {
       if(!current || current.session!==request.session || !current.media || current.media.tagName!=='VIDEO')
         return {ok:false,error:'動画の翻訳を開始してください。'};
-      if(current.stopSlides) {
-        current.stopSlides(); current.stopSlides=null;
+      if(!request.enabled) {
+        current.stopSlides?.(); current.stopSlides=null;
         return {ok:true,slides:false};
       }
+      if (current.stopSlides) return {ok:true,slides:true};
       try {
         current.stopSlides=globalThis.__rTranslateSlideOverlay(current.media,request.session);
         return {ok:true,slides:true};

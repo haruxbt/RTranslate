@@ -140,8 +140,8 @@
           waitStart = performance.now();
           const response = await api.runtime.sendMessage({type:'captureSlide',session,epoch,jpeg:first ?? snapshot()});
           first = null;
-          if (!stopped && response?.ok) {
-            blocks = (response.blocks ?? []).filter(valid);
+          if (!stopped && response?.ok && Array.isArray(response.blocks)) {
+            blocks = response.blocks.filter(valid);
             render();
           }
         }

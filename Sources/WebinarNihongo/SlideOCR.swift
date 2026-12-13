@@ -42,10 +42,10 @@ actor SlideOCR {
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw AppError.message("スライド画像の形式を確認できません")
         }
-        previousJPEG = jpeg
         // Speaker motion can prevent the full video from becoming visually still.
         // Compare recognized slide text and retain a little tolerance for OCR box jitter.
         let blocks = try recognize(image)
+        previousJPEG = jpeg
         let unchanged = blocks.count == browserBlocks.count && zip(blocks, browserBlocks).allSatisfy { a, b in
             a.english == b.english && abs(a.bounds.midX - b.bounds.midX) < 0.025 &&
                 abs(a.bounds.midY - b.bounds.midY) < 0.025

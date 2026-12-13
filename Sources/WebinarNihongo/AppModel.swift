@@ -125,6 +125,9 @@ final class AppModel: ObservableObject {
     private let browserOCR = SlideOCR()
     private var browserSlideEpoch: String?
     private var browserSlideBusy = false
+    private var browserSlideNeedsOCRReset = false
+    private var browserSlideOCRError: String?
+    private var browserSlideFailures = Set<String>()
     private var gate = FinalRangeGate()
     private var generation = UUID()
     private var origin: Double?
@@ -553,11 +556,11 @@ final class AppModel: ObservableObject {
             defer { frameBusy = false }
             do {
                 guard let event = try await ocr.detect(pixel, region: region), generation == token, ocrEnabled else { return }
-                applySlideEvent(event, browser: false)
+                applySlideEvent(event)
             } catch { status = "スライド認識：\(error.localizedDescription)" }
         }
     }
-    private func applySlideEvent(_ event: SlideEvent, browser: Bool) {
+    private func applySlideEvent(_ event: SlideEvent) {
         slideGeneration = UUID()
         let version = slideGeneration
         slideTask?.cancel()
@@ -572,7 +575,7 @@ final class AppModel: ObservableObject {
                     try? await Task.sleep(for: .milliseconds(250))
                 }
                 guard !Task.isCancelled, generation == token, slideGeneration == version,
-                      browser || ocrEnabled else { return }
+                      ocrEnabled else { return }
                 let key = backend + ":" + block.english
                 do {
                     let translated: String
@@ -586,7 +589,7 @@ final class AppModel: ObservableObject {
                     slideCache[key] = translated
                     if let index = slides.firstIndex(where: { $0.id == block.id }) { slides[index].japanese = translated }
                 } catch {
-                    if !browser && !Task.isCancelled && slideGeneration == version {
+                    if !Task.isCancelled && slideGeneration == version {
                         status = "スライド翻訳失敗：\(error.localizedDescription)"
                     }
                 }
@@ -594,30 +597,96 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func browserSlide(_ request: [String: Any]) async throws -> [String: Any] {
+    private func resetBrowserSlideTranslation() {
+        slideGeneration = UUID()
+        slideTask?.cancel()
+        slideTask = nil
+        slides = []
+        browserSlideFailures.removeAll()
+        browserSlideNeedsOCRReset = true
+        browserSlideOCRError = nil
+    }
+
+    private func updateBrowserSlide(_ blocks: [SlideBlock]) {
+        slides = blocks.map { block in
+            var updated = block
+            updated.japanese = slideCache[backend + ":" + block.english]
+            return updated
+        }
+        browserSlideFailures.formIntersection(blocks.map(\.english))
+        guard slideTask == nil else { return }
+
+        let version = slideGeneration
+        slideTask = Task {
+            defer { if slideGeneration == version { slideTask = nil } }
+            let translator: TextTranslator = backend == "Apple" ? apple : plamo
+
+            // Keep one slide translation in flight. Audio lookahead may keep its
+            // queue nonempty for minutes, and OCR can change nearby small text
+            // while the heading is still being translated.
+            while !Task.isCancelled, slideGeneration == version,
+                  let block = slides.filter({
+                      $0.japanese == nil && !browserSlideFailures.contains($0.english)
+                  }).max(by: { $0.bounds.height < $1.bounds.height }) {
+                let key = backend + ":" + block.english
+                do {
+                    plamo.glossary = listening.activeTerms(for: block.english)
+                    let translated = try await translator.translate(block.english, context: "Presentation slide")
+                    guard !Task.isCancelled, slideGeneration == version else { return }
+                    if slideCache.count > 1000 { slideCache.removeAll() }
+                    slideCache[key] = translated
+                    for index in slides.indices where slides[index].english == block.english {
+                        slides[index].japanese = translated
+                    }
+                } catch {
+                    guard !Task.isCancelled, slideGeneration == version else { return }
+                    browserSlideFailures.insert(block.english)
+                }
+            }
+        }
+    }
+
+    private func browserSlide(_ request: [String: Any]) throws -> [String: Any] {
         guard running, browserAudio != nil,
               let epoch = request["epoch"] as? String, UUID(uuidString: epoch) != nil,
               let encoded = request["jpeg"] as? String, encoded.count <= 44_000,
               let jpeg = Data(base64Encoded: encoded) else { throw AppError.message("スライド画像を確認できません") }
-        guard !browserSlideBusy else { return ["ok": true, "blocks": []] }
-        browserSlideBusy = true
-        defer { browserSlideBusy = false }
-        let token = generation
         if browserSlideEpoch != epoch {
             browserSlideEpoch = epoch
-            applySlideEvent(.changed, browser: true)
-            await browserOCR.reset()
+            resetBrowserSlideTranslation()
         }
-        let event = try await browserOCR.detect(jpeg: jpeg)
-        guard generation == token, browserSlideEpoch == epoch else { return ["ok": true, "blocks": []] }
-        if let event { applySlideEvent(event, browser: true) }
+        if !browserSlideBusy {
+            browserSlideBusy = true
+            let token = generation
+            let reset = browserSlideNeedsOCRReset
+            browserSlideNeedsOCRReset = false
+            // Vision can take several seconds to load. Return the latest
+            // translation immediately while it processes one image at a time.
+            Task {
+                defer { browserSlideBusy = false }
+                if reset { await browserOCR.reset() }
+                do {
+                    let event = try await browserOCR.detect(jpeg: jpeg)
+                    guard generation == token, browserSlideEpoch == epoch else { return }
+                    browserSlideOCRError = nil
+                    if case let .ready(blocks)? = event { updateBrowserSlide(blocks) }
+                } catch {
+                    guard generation == token, browserSlideEpoch == epoch else { return }
+                    browserSlideOCRError = "スライドの文字を認識できませんでした。"
+                }
+            }
+        }
         let blocks: [[String: Any]] = slides.compactMap { block in
             guard let text = block.japanese else { return nil }
             return ["id": block.id, "text": text, "x": block.bounds.minX,
                     "y": 1 - block.bounds.maxY, "width": block.bounds.width, "height": block.bounds.height]
         }
-        let slideMessage = !blocks.isEmpty ? "スライド翻訳を表示中" :
-            slides.isEmpty ? "スライドの文字を確認中…" : "スライドを翻訳中…"
+        let slideMessage: String
+        if !blocks.isEmpty { slideMessage = "スライド翻訳を表示中" }
+        else if slides.isEmpty { slideMessage = browserSlideOCRError ?? "スライドの文字を確認中…" }
+        else if slides.allSatisfy({ browserSlideFailures.contains($0.english) }) {
+            slideMessage = "スライドを翻訳できませんでした。モデルの状態を確認してください。"
+        } else { slideMessage = "スライドを翻訳中…" }
         return ["ok": true, "blocks": blocks, "slideMessage": slideMessage]
     }
     func readAgain(_ line: TranscriptLine) {
@@ -1002,11 +1071,11 @@ final class AppModel: ObservableObject {
                     }
                 }
                 return ["ok": true]
-            case "slideFrame": return try await browserSlide(request)
+            case "slideFrame": return try browserSlide(request)
             case "slideStop":
                 if let epoch = request["epoch"] as? String, browserSlideEpoch == epoch {
                     browserSlideEpoch = nil
-                    applySlideEvent(.changed, browser: true)
+                    resetBrowserSlideTranslation()
                 }
                 return ["ok": true]
             case "pcm":

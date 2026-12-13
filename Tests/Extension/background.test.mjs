@@ -17,7 +17,7 @@ async function fixture(nativeStatus={},restoreNeverFinishes=false,options={}){
  if(control?.type==='slideToggle'){
   const [frameId]=request.target.frameIds;
   controls.push({...control,frameId,tabId:request.target.tabId});
-  return [{frameId,result:{ok:true,slides:slides=!slides}}];
+  return [{frameId,result:{ok:true,slides:slides=control.enabled}}];
  }
  if(control?.type==='captureStart' || control?.type==='captureStop'){
   const [frameId]=request.target.frameIds;
@@ -261,22 +261,23 @@ test('Apple speech retains ordinary capture and captions for HLS',async()=>{
 });
 
 
-test('timeline controls slide OCR in the active media frame without stopping playback translation',async()=>{
+test('the popup controls slide OCR in the active media frame without stopping playback translation',async()=>{
  const f=await fixture({},false,{mediaFrame:2});
  const top={tab:{id:7},frameId:0}, media={tab:{id:7},frameId:2};
  await f.send({type:'start'});
  await new Promise(resolve=>setImmediate(resolve));
  const {session}=f.calls.find(c=>c.command==='start');
  await f.send({type:'captureReady',session},media);
- assert.equal((await f.send({type:'timelineData'},top)).slides,false);
- assert.equal((await f.send({type:'slideToggle'},media)).ok,false);
- assert.equal((await f.send({type:'slideToggle'},top)).slides,true);
+ assert.equal((await f.send({type:'status'})).slides,false);
+ assert.equal((await f.send({type:'timelineData'},top)).slides,undefined);
+ assert.equal((await f.send({type:'slideToggle',enabled:true},media)).ok,false);
+ assert.equal((await f.send({type:'slideToggle',enabled:true})).slides,true);
  assert.equal(f.controls.find(c=>c.type==='slideToggle').frameId,2);
  const epoch='00000000-0000-0000-0000-000000000001';
  assert.equal((await f.send({type:'captureSlide',session,epoch,jpeg:'YWJj'},top)).ok,false);
  assert.equal((await f.send({type:'captureSlide',session,epoch,jpeg:'YWJj'},media)).ok,true);
- assert.equal((await f.send({type:'timelineData'},top)).slideMessage,'スライド翻訳を表示中');
- assert.equal((await f.send({type:'slideToggle'},top)).slides,false);
+ assert.equal((await f.send({type:'status'})).slideMessage,'スライド翻訳を表示中');
+ assert.equal((await f.send({type:'slideToggle',enabled:false})).slides,false);
  assert.equal((await f.send({type:'captureSlideStop',session,epoch},media)).ok,true);
  assert.equal(f.calls.some(c=>c.command==='stop'),false);
  const handler=await fs.readFile(new URL('../../SafariExtension/Native/SafariWebExtensionHandler.swift',import.meta.url),'utf8');
