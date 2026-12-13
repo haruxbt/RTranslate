@@ -616,7 +616,9 @@ final class AppModel: ObservableObject {
             return ["id": block.id, "text": text, "x": block.bounds.minX,
                     "y": 1 - block.bounds.maxY, "width": block.bounds.width, "height": block.bounds.height]
         }
-        return ["ok": true, "blocks": blocks]
+        let slideMessage = !blocks.isEmpty ? "スライド翻訳を表示中" :
+            slides.isEmpty ? "スライドの文字を確認中…" : "スライドを翻訳中…"
+        return ["ok": true, "blocks": blocks, "slideMessage": slideMessage]
     }
     func readAgain(_ line: TranscriptLine) {
         guard !pageReading, let text = line.japanese else { return }

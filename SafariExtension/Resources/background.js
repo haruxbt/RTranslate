@@ -71,7 +71,7 @@ async function status() {
     const value = await native('status',{session:active.session});
     if (!value.running && !value.preparing) { message=value.message; await stop(false); }
     const noAudio=!starting && value.running && value.message?.includes('音声未検出');
-    return {...value,ok:true,host,timelineVisible,timelineFullscreen,slides:active?.slides===true,message:value.ending?'動画終了・残りの翻訳を処理中':value.running&&value.lookahead&&!starting
+    return {...value,ok:true,host,timelineVisible,timelineFullscreen,slides:active?.slides===true,slideMessage:active?.slideMessage,message:value.ending?'動画終了・残りの翻訳を処理中':value.running&&value.lookahead&&!starting
       ?`${value.paused?'一時停止中':'先読み同期中'}・音声準備済み ${value.preparedSpeech ?? 0} 件${Number.isFinite(value.inputLead)?`・取得 ${Math.round(value.inputLead)}秒先`:''}`
       :value.running&&value.paused?'動画の再生を待っています':noAudio?'動画の音声が届いていません。':message || value.message};
   } catch (error) { return {ok:true,running:false,message:error.message}; }
@@ -233,6 +233,19 @@ async function prepareCapture(target) {
   if (!result?.ok) throw new Error('動画フレームで音声取得を開始できませんでした。ページを再読み込みし、動画を再生してからもう一度お試しください。');
   // captureReady will confirm the audio route after any required page click.
 }
+function slideState(target) {
+  return {slideAvailable:Boolean(target && !starting), slides:target?.slides===true, slideMessage:target?.slideMessage || ''};
+}
+async function toggleSlides(target) {
+  const reply=await captureControl(target,'slideToggle');
+  if (!reply?.ok) throw new Error(reply?.error || 'スライドを取得できません。');
+  if (active===target) {
+    target.slides=reply.slides;
+    target.slideMessage=reply.slides ? 'スライドの文字を確認中…' : '';
+    await save();
+  }
+  return {ok:true,...slideState(active===target?target:null)};
+}
 api.runtime.onMessage.addListener((request,sender) => (async()=>{
   // Read-only timeline lookup is independent of capture-state restoration.
   if(request.type!=='timelineData')await restored;
@@ -245,7 +258,8 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
         const top=sender.frameId===0 || (sender.frameId==null && url && webURL(sender.url)===url);
         if(!top || !url)throw new Error('タイムラインは翻訳ページの最上位フレームで表示してください。');
         const payload={url,cursor:Math.max(0,Number(request.cursor)||0),historySession:request.historySession || ''};
-        try{return await native('timelineForPage',payload);}
+        const slideTarget=active?.tabID===sender.tab.id ? active : null;
+        try{return {...await native('timelineForPage',payload),...slideState(slideTarget)};}
         catch(error){
           // Compatibility with an app older than this extension; keep session checks.
           if(target && sender.tab.id===target.tabID)return await native('timeline',{session:target.session,cursor:payload.cursor,historySession:payload.historySession});
@@ -272,6 +286,16 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
             !Number.isSafeInteger(request.nextSequence) || request.nextSequence<0) throw new Error('対象外の動画です。');
         return native('endInput',{session:active.session,nextSequence:request.nextSequence});
       }
+      if (request.type==='slideToggle') {
+        if (!active || sender.frameId!==0) throw new Error('対象の動画で翻訳を開始してください。');
+        return toggleSlides(active);
+      }
+      if (request.type==='captureSlideStatus') {
+        if (!active || sender.frameId!==active.frameID || request.session!==active.session ||
+            typeof request.message!=='string') throw new Error('対象外のスライドです。');
+        if (active.slides) active.slideMessage=request.message.slice(0,160);
+        return {ok:true};
+      }
       if (request.type==='captureSlideStop') {
         if (!active || sender.frameId!==active.frameID || request.session!==active.session ||
             typeof request.epoch!=='string' || request.epoch.length!==36) throw new Error('対象外のスライドです。');
@@ -281,7 +305,15 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
         if (!active || sender.frameId!==active.frameID || request.session!==active.session ||
             typeof request.epoch!=='string' || request.epoch.length!==36 ||
             typeof request.jpeg!=='string' || request.jpeg.length>44000) throw new Error('対象外のスライドです。');
-        return native('slideFrame',{session:active.session,epoch:request.epoch,jpeg:request.jpeg});
+        const target=active;
+        try {
+          const reply=await native('slideFrame',{session:target.session,epoch:request.epoch,jpeg:request.jpeg});
+          if (active===target && target.slides) target.slideMessage=reply.slideMessage || '';
+          return reply;
+        } catch(error) {
+          if (active===target && target.slides) target.slideMessage='スライド翻訳：'+error.message;
+          throw error;
+        }
       }
       if (request.type==='captureCaptions') {
         if (!active?.captions || sender.frameId!==active.frameID || request.session!==active.session) throw new Error('対象外の動画です。');
@@ -343,9 +375,7 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
       case 'slideToggle': {
         const target=active;
         if (!target || (await currentTab()).id!==target.tabID) throw new Error('翻訳している動画のタブを開いてください。');
-        const reply=await captureControl(target,'slideToggle');
-        if (!reply?.ok) throw new Error(reply?.error || 'スライドを取得できません。');
-        if (active===target) { target.slides=reply.slides; await save(); }
+        await toggleSlides(target);
         return status();
       }
       case 'timeline': {

@@ -40,7 +40,7 @@ function fixture({readable = true} = {}) {
     getBoundingClientRect: () => ({left:20,top:10,width:800,height:600})
   };
   const sandbox = vm.createContext({
-    crypto: {randomUUID: () => 'uuid'},
+    crypto: {randomUUID: () => 'uuid'}, performance,
     browser: {runtime: {async sendMessage(message) {
       requests.push(message);
       return {ok:true,blocks:[{text:'スライドの訳',x:.25,y:.20,width:.5,height:.1}]};
@@ -75,7 +75,7 @@ test('video-relative OCR boxes align within letterboxed playback and clear on st
 
 test('a restricted frame fails before creating an overlay or transmitting an image', () => {
   const app = fixture({readable:false});
-  assert.throws(app.start,/映像読み取り/);
+  assert.throws(app.start,/スライド画像を読み取れません/);
   assert.equal(app.created,0);
   assert.equal(app.requests.length,0);
 });

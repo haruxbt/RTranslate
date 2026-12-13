@@ -3,7 +3,7 @@
  if(globalThis.__rTranslateTimelineV2)return;
  // Replace a panel from the previous extension build without reloading video.
  document.getElementById(id)?.remove();
- let host=null,history,empty,pending,follow,latest,timer,cursor=0,historySession='',following=true,polling=false,lastSpeaking='',anchorID='',expectedScroll=null;
+ let host=null,history,empty,pending,follow,latest,slideToggle,slideMessage,slideBusy=false,timer,cursor=0,historySession='',following=true,polling=false,lastSpeaking='',anchorID='',expectedScroll=null;
  const rows=new Map();
  function scrollToPosition(){
   if(!following||!history)return;
@@ -23,6 +23,21 @@
   const close=document.createElement('button');close.className='close';close.textContent='×';close.setAttribute('aria-label','タイムラインを閉じる');close.onclick=()=>setVisible(false);header.append(title,close);
   const toolbar=document.createElement('div');toolbar.className='toolbar';const label=document.createElement('span');label.id='r-follow-label';label.textContent='自動スクロール';
   follow=document.createElement('button');follow.className='switch';follow.setAttribute('role','switch');follow.setAttribute('aria-label','自動スクロール');follow.setAttribute('aria-checked','true');follow.append(document.createElement('span'));follow.onclick=()=>setFollowing(!following);toolbar.append(label,follow);
+  const slideBar=document.createElement('div');slideBar.className='toolbar slide-toolbar';
+  slideToggle=document.createElement('button');slideToggle.className='slide-toggle';slideToggle.hidden=true;
+  slideToggle.setAttribute('aria-pressed','false');slideToggle.textContent='スライド翻訳 オフ';
+  slideMessage=document.createElement('span');slideMessage.setAttribute('role','status');
+  slideToggle.onclick=async()=>{
+    slideBusy=true;slideToggle.disabled=true;
+    try {
+      const result=await api.runtime.sendMessage({type:'slideToggle'});
+      if (!result?.ok) { slideMessage.textContent=result?.error || 'スライドを取得できません。'; return; }
+      updateSlides(result);
+      if (!result.slides) slideMessage.textContent='';
+    } catch { slideMessage.textContent='スライド翻訳との接続を確認してください。'; }
+    finally { slideBusy=false;slideToggle.disabled=false; }
+  };
+  slideBar.append(slideToggle,slideMessage);
   history=document.createElement('div');history.className='history';history.tabIndex=0;history.setAttribute('aria-label','翻訳履歴');
   empty=document.createElement('p');empty.className='empty';empty.textContent='翻訳の接続を確認しています…';history.append(empty);
   history.addEventListener('wheel',event=>{if(event.deltaY<0)setFollowing(false);},{passive:true});
@@ -31,14 +46,21 @@
   history.addEventListener('scroll',()=>{if(following&&expectedScroll!==null&&history.scrollTop<expectedScroll-3)setFollowing(false);});
   const footer=document.createElement('footer');pending=document.createElement('p');pending.className='pending';pending.setAttribute('role','status');
   latest=document.createElement('button');latest.className='latest';latest.textContent='最新へ';latest.hidden=true;latest.onclick=()=>setFollowing(true);footer.append(pending,latest);
-  aside.append(header,toolbar,history,footer);shadow.append(aside);document.documentElement.append(host);poll();
+  aside.append(header,toolbar,slideBar,history,footer);shadow.append(aside);document.documentElement.append(host);poll();
  }
  function setVisible(value){clearTimeout(timer);if(value){if(!host?.isConnected)mount();else void poll();}else host?.remove();return {ok:true,visible:Boolean(host?.isConnected)};}
+ function updateSlides(state) {
+   slideToggle.hidden=state.slideAvailable!==true;
+   slideToggle.setAttribute('aria-pressed',String(state.slides===true));
+   slideToggle.textContent=state.slides?'スライド翻訳 オン':'スライド翻訳 オフ';
+   if (state.slides || !state.slideAvailable) slideMessage.textContent=state.slideMessage || '';
+ }
  async function poll(){
   if(!host?.isConnected||polling)return;polling=true;
   try{
    const result=await api.runtime.sendMessage({type:'timelineData',cursor,historySession});
    if(!result?.ok){const error=result?.error || '接続を確認してください';pending.textContent=error;if(!rows.size)empty.textContent=error;return;}
+   if (!slideBusy) updateSlides(result);
    empty.textContent=result.emptyMessage || '音声を認識・翻訳しています…';
    if(typeof result.historySession==='string' && result.historySession!==historySession){
     for(const item of rows.values())item.element.remove();

@@ -1,9 +1,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import fs from 'node:fs/promises';import {webcrypto} from 'node:crypto';
 async function fixture(nativeStatus={},restoreNeverFinishes=false,options={}){
- const calls=[],controls=[],listeners={},store={};let onMessage,timelineVisible=false,timelineReady=false,pageReading=false;
+ const calls=[],controls=[],listeners={},store={};let onMessage,timelineVisible=false,timelineReady=false,pageReading=false,slides=false;
  const event=name=>({addListener:fn=>listeners[name]=fn});
  const api={storage:{local:{get:async()=>{if(options.storageFails)throw Error('invalid schema version');return restoreNeverFinishes?await new Promise(()=>{}):store;},set:async value=>{if(options.storageFails)throw Error('invalid schema version');return Object.assign(store,value);}}},runtime:{onMessage:{addListener:fn=>onMessage=fn},sendNativeMessage:async(app,request)=>{
   calls.push(request);
+  if(request.command==='slideFrame')return {ok:true,slideMessage:'スライド翻訳を表示中'};
   if(request.command==='heartbeat'&&options.finishOnHeartbeat)return {ok:true,finished:true};
   if(request.command==='playbackGet'&&options.voiceEngine)return {ok:true,settings:{speechEngine:options.voiceEngine}};
   if(request.command==='pageStart')return {ok:true,reading:pageReading=true};
@@ -13,6 +14,11 @@ async function fixture(nativeStatus={},restoreNeverFinishes=false,options={}){
   if(request.command==='timelineForPage')return {ok:true,rows:[{id:'owned',japanese:'表示経路の試験'}],cursor:1,historySession:'native-session'};
   if(request.command==='timeline')return {ok:true,rows:[],cursor:0};return {ok:true};
  }},tabs:{get:async id=>({id,url:'https://example.test/webinar'}),query:async()=>[{id:7,url:'https://example.test/webinar',title:'Synthetic webinar'}],sendMessage:async()=>{throw Error('No message receiver');},onRemoved:event('removed'),onUpdated:event('updated'),onActivated:event('activated')},scripting:{executeScript:async request=>{if(options.scriptError)throw Error(options.scriptError);const control=request.args?.[0];
+ if(control?.type==='slideToggle'){
+  const [frameId]=request.target.frameIds;
+  controls.push({...control,frameId,tabId:request.target.tabId});
+  return [{frameId,result:{ok:true,slides:slides=!slides}}];
+ }
  if(control?.type==='captureStart' || control?.type==='captureStop'){
   const [frameId]=request.target.frameIds;
   controls.push({...control,frameId,tabId:request.target.tabId});
@@ -251,5 +257,33 @@ test('Apple speech retains ordinary capture and captions for HLS',async()=>{
  assert.equal((await f.send({type:'start'})).ok,true);
  assert.equal(f.calls.find(c=>c.command==='start').lookahead,false);
  assert.equal(f.controls[0].captions,true);
+ await f.send({type:'stop'});
+});
+
+
+test('timeline controls slide OCR in the active media frame without stopping playback translation',async()=>{
+ const f=await fixture({},false,{mediaFrame:2});
+ const top={tab:{id:7},frameId:0}, media={tab:{id:7},frameId:2};
+ await f.send({type:'start'});
+ await new Promise(resolve=>setImmediate(resolve));
+ const {session}=f.calls.find(c=>c.command==='start');
+ await f.send({type:'captureReady',session},media);
+ assert.equal((await f.send({type:'timelineData'},top)).slides,false);
+ assert.equal((await f.send({type:'slideToggle'},media)).ok,false);
+ assert.equal((await f.send({type:'slideToggle'},top)).slides,true);
+ assert.equal(f.controls.find(c=>c.type==='slideToggle').frameId,2);
+ const epoch='00000000-0000-0000-0000-000000000001';
+ assert.equal((await f.send({type:'captureSlide',session,epoch,jpeg:'YWJj'},top)).ok,false);
+ assert.equal((await f.send({type:'captureSlide',session,epoch,jpeg:'YWJj'},media)).ok,true);
+ assert.equal((await f.send({type:'timelineData'},top)).slideMessage,'スライド翻訳を表示中');
+ assert.equal((await f.send({type:'slideToggle'},top)).slides,false);
+ assert.equal((await f.send({type:'captureSlideStop',session,epoch},media)).ok,true);
+ assert.equal(f.calls.some(c=>c.command==='stop'),false);
+ const handler=await fs.readFile(new URL('../../SafariExtension/Native/SafariWebExtensionHandler.swift',import.meta.url),'utf8');
+ const allowlist=handler.match(/\[("start"[^\]]*)\]\.contains\(command\)/)?.[1] ?? '';
+ for(const command of ['slideFrame','slideStop']){
+  assert.ok(f.calls.some(c=>c.command===command));
+  assert.ok(allowlist.includes(JSON.stringify(command)),command);
+ }
  await f.send({type:'stop'});
 });

@@ -49,15 +49,11 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   const textTracks = [english, {kind: 'metadata', mode: 'showing'}];
   textTracks.addEventListener = (name, handler) => trackEvents.set(name, handler);
   textTracks.removeEventListener = name => trackEvents.delete(name);
-  const videoAttributes = new Set();
-  const inlineAttribute = 'data-rtranslate-inline-captions';
   const selectedVideo = {
     getRootNode: () => root,
     ownerDocument,
     getBoundingClientRect: () => ({width:1280,height:720,left:0,bottom:720}),
     tagName: 'VIDEO', currentTime: 5, textTracks,
-    toggleAttribute(name, enabled) { if (enabled) videoAttributes.add(name); else videoAttributes.delete(name); },
-    removeAttribute(name) { videoAttributes.delete(name); },
     addEventListener() {},
     removeEventListener() {},
     addTextTrack(kind, label, language) {
@@ -87,19 +83,25 @@ test('Japanese cues are ready before playback and removed when the capture ends'
 
   const stop = context.__rTranslateVideoCaptionsV2(selectedVideo, 'capture');
   assert.equal(track.mode, 'showing');
-  assert.equal(videoAttributes.has(inlineAttribute), true);
   assert.match(root.adoptedStyleSheets[0].text, /video::cue\(#rtranslate-caption\) \{ line-height: 1\.1; white-space: pre-line;/);
   assert.match(root.adoptedStyleSheets[0].text, /video::cue\(\.rtranslate-caption\) \{ font-size: 0\.6em; \}/);
   const host = hostElements[0];
   const [overlay] = elements.get(host.id).children;
   assert.match(overlay.style.cssText, /gap:\.2em;padding:\.2em 1em/);
   assert.match(overlay.style.cssText, /text-align:left/);
+  assert.match(overlay.style.cssText, /background:rgba\(0,0,0,\.86\)/);
   resolveReply({ok:true, historySession:'live', cursor:2, rows:[
     {mediaStart:12, mediaEnd:12.5, japanese:'最初の字幕 <A>'},
     {mediaStart:13, mediaEnd:15, japanese:'次の字幕'}
   ]});
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(selectedVideo.currentTime, 5);
+  assert.deepEqual(cues, []);
+  const setFullscreen = (value) => {
+    ownerDocument.fullscreenElement = value ? selectedVideo : null;
+    documentEvents.get('fullscreenchange')();
+  };
+  setFullscreen(true);
   assert.ok(cues.every(cue => cue.id === 'rtranslate-caption'));
   for (const cue of cues) {
     assert.equal(cue.size, 80);
@@ -122,11 +124,14 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   assert.deepEqual(cues, []);
   await updateSpeech(true, '準備済みの前半');
   assert.equal(cues.length, 1);
-  assert.match(cues[0].text, /準備済みの前半/);
+  setFullscreen(false);
+  assert.deepEqual(cues, []);
+
   assert.equal(host.style.width, '1024px');
   assert.equal(host.style.bottom, '14.4px');
   assert.ok(Math.abs(parseFloat(overlay.style.fontSize) - 30.24) < .001);
   assert.deepEqual(Array.from(overlay.children, child => child.textContent), ['準備済みの前半']);
+  setFullscreen(true);
   await updateSpeech(true, '準備済みの後半');
   assert.equal(cues.length, 1);
   assert.match(cues[0].text, /準備済みの後半/);
@@ -149,17 +154,17 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   await updateSpeech(true, first + second);
   const bySentence = cues[0].text.replace(/<[^>]*>/g, '').split('\n');
   assert.deepEqual(bySentence, ['　' + first, '　' + second]);
+  setFullscreen(false);
+  assert.deepEqual(cues, []);
   assert.deepEqual(Array.from(overlay.children, child => child.textContent), [first, second]);
   assert.equal(host.style.bottom, '14.4px');
   ownerDocument.fullscreenElement = selectedVideo;
   documentEvents.get('fullscreenchange')();
   assert.equal(track.mode, 'showing');
-  assert.equal(videoAttributes.has(inlineAttribute), false);
   assert.equal(host.style.display, 'none');
   ownerDocument.fullscreenElement = null;
   documentEvents.get('fullscreenchange')();
   assert.equal(track.mode, 'showing');
-  assert.equal(videoAttributes.has(inlineAttribute), true);
   assert.equal(host.style.display, 'block');
   english.mode = 'showing';
   trackEvents.get('change')();
@@ -181,6 +186,9 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   assert.equal(host.style.display, 'block');
   assert.equal(overlay.children[0].textContent, '英語字幕を選んだ後の日本語');
   await updateSpeech(true, '追加の資料を整理したあと、担当の部署へ提出して連絡します。');
+  assert.equal(overlay.children.length, 1);
+  assert.deepEqual(cues, []);
+  setFullscreen(true);
   assert.doesNotMatch(cues[0].text, /\n/);
   await updateSpeech(false, '');
   assert.equal(cues.length, 2);

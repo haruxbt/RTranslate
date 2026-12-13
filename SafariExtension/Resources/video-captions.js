@@ -5,18 +5,13 @@
   const selections = new WeakMap();
   const styledRoots = new WeakSet();
   const captionID = 'rtranslate-caption';
-  const inlineAttribute = 'data-rtranslate-inline-captions';
   const captionWidth = 80;
   const lineLimit = 30;
   const inlineFontScale = 0.042;
   // Safari lays out the line box using the cue itself, independently of the smaller text span.
   const cueStyle = `
-    video::cue(#${captionID}) { line-height: 1.1; white-space: pre-line; background-color: rgba(0, 0, 0, 0.55); }
+    video::cue(#${captionID}) { line-height: 1.1; white-space: pre-line; background-color: rgba(0, 0, 0, 0.86); }
     video::cue(.${captionID}) { font-size: 0.6em; }
-    video[${inlineAttribute}]::cue(#${captionID}),
-    video[${inlineAttribute}]::cue(.${captionID}) {
-      color: transparent !important; background: transparent !important; text-shadow: none !important;
-    }
   `;
 
   function styleCaptions(media) {
@@ -57,7 +52,7 @@
     overlay.setAttribute('lang', 'ja');
     const box = document.createElement('div');
     box.style.cssText = 'display:grid;gap:.2em;padding:.2em 1em;box-sizing:border-box;width:100%;' +
-      'color:white;background:rgba(0,0,0,.55);text-align:left;line-height:1.1;font-weight:400;' +
+      'color:white;background:rgba(0,0,0,.86);text-align:left;line-height:1.1;font-weight:400;' +
       'font-family:sans-serif;text-shadow:0 1px 2px #000;white-space:pre';
     const shadow = overlay.attachShadow({mode:'closed'});
     shadow.append(box);
@@ -67,6 +62,20 @@
     let lastPaint = '', lastGeometry = '', pageVisible = true;
     let followsSpeech = false, lastSpeech = '', emptyPolls = 0;
     const cues = [];
+    const attachedCues = new Set();
+
+    function applyNativeCues(enabled) {
+      // An empty selected track is still a CC menu choice. Leaving text cues
+      // attached inline lets built-in and custom players draw a second copy.
+      const wanted = enabled ? (followsSpeech ? (speechCue ? [speechCue] : []) : cues) : [];
+      const set = new Set(wanted);
+      for (const cue of attachedCues) {
+        if (!set.has(cue)) { track.removeCue(cue); attachedCues.delete(cue); }
+      }
+      for (const cue of wanted) {
+        if (!attachedCues.has(cue)) { track.addCue(cue); attachedCues.add(cue); }
+      }
+    }
     const measure = media.ownerDocument?.createElement('canvas')?.getContext('2d');
     const wordSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja') : null;
     const characterSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja', {granularity:'grapheme'}) : null;
@@ -130,13 +139,13 @@
       const presentation = media.webkitPresentationMode;
       const native = Boolean(document.fullscreenElement || document.webkitFullscreenElement ||
         media.webkitDisplayingFullscreen || presentation === 'fullscreen' || presentation === 'picture-in-picture');
-      // Keep the real track selected in the CC menu. Only mute its native
-      // rendering inline, where the Japanese overlay supplies the same cue.
       const otherShowing = otherCaptionsShowing();
       if (otherShowing && track.mode === 'showing') track.mode = 'disabled';
       const selected = track.mode === 'showing';
-      media.toggleAttribute(inlineAttribute, inlineAvailable && !native && selected);
-      const text = sources.get(track.activeCues?.[0]) || '';
+      applyNativeCues(selected && (native || !inlineAvailable));
+      const time = media.currentTime;
+      const active = followsSpeech ? speechCue : cues.find(cue => cue.startTime <= time && time < cue.endTime);
+      const text = sources.get(active) || '';
       const video = media.getBoundingClientRect();
       if (!text || native || !inlineAvailable || !selected || !pageVisible || !video.width || !video.height) {
         overlay.style.setProperty('display', 'none', 'important');
@@ -166,7 +175,7 @@
       }
       overlay.style.setProperty('display', 'block', 'important');
     }
-    const mediaEvents = ['fullscreenchange', 'webkitpresentationmodechanged', 'webkitbeginfullscreen', 'webkitendfullscreen'];
+    const mediaEvents = ['fullscreenchange', 'webkitpresentationmodechanged', 'webkitbeginfullscreen', 'webkitendfullscreen', 'timeupdate', 'seeked'];
     const windowEvents = ['scroll', 'resize'];
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(render) : null;
     const intersection = typeof IntersectionObserver === 'function' ? new IntersectionObserver(([entry]) => {
@@ -184,22 +193,16 @@
     render();
 
     function clear() {
-      if (!followsSpeech) for (const cue of cues) track.removeCue(cue);
+      applyNativeCues(false);
       cues.length = 0;
-      if (speechCue) track.removeCue(speechCue);
       speechCue = undefined;
       lastSpeech = '';
     }
     function selectSpeech(active) {
       if (active === followsSpeech) return;
-      if (active) {
-        for (const cue of cues) track.removeCue(cue);
-      } else {
-        if (speechCue) track.removeCue(speechCue);
-        speechCue = undefined;
-        lastSpeech = '';
-        for (const cue of cues) track.addCue(cue);
-      }
+      speechCue = undefined;
+      lastSpeech = '';
+      emptyPolls = 0;
       followsSpeech = active;
     }
     function append(row) {
@@ -218,7 +221,6 @@
         if (cues.at(-1)?.endTime > at) cues.at(-1).endTime = at;
         const cue = makeCue(at, next, pages[index]);
         cues.push(cue);
-        if (!followsSpeech) track.addCue(cue);
         at = next;
       }
     }
@@ -236,14 +238,11 @@
         cursor = reply.cursor ?? cursor;
         if (spoken) emptyPolls = 0;
         else if (speechCue && ++emptyPolls >= 3) {
-          track.removeCue(speechCue);
           speechCue = undefined;
           lastSpeech = '';
         }
         if (followsSpeech && spoken && spoken !== lastSpeech) {
-          if (speechCue) track.removeCue(speechCue);
           speechCue = makeCue(0, media.currentTime + 3600, spoken);
-          track.addCue(speechCue);
           lastSpeech = spoken;
         }
         render();
@@ -262,7 +261,6 @@
       track.mode = 'disabled';
       track.removeEventListener('cuechange', render);
       for (const event of trackEvents) textTracks?.removeEventListener(event, render);
-      media.removeAttribute(inlineAttribute);
       for (const event of mediaEvents) media.removeEventListener(event, render);
       for (const event of windowEvents) frame.removeEventListener(event, render, true);
       document.removeEventListener('fullscreenchange', render);

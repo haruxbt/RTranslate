@@ -12,28 +12,73 @@
     const context = canvas.getContext('2d');
     if (!context) throw new Error('スライド画像を読み取れません。');
 
+    const epoch = crypto.randomUUID();
+    const startingSource = video.currentSrc;
+    let captureVideo = video;
+    let captureHost, first;
+
     function snapshot() {
-      const scale = Math.min(1, 760 / Math.max(video.videoWidth, video.videoHeight));
-      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const scale = Math.min(1, 760 / Math.max(captureVideo.videoWidth, captureVideo.videoHeight));
+      canvas.width = Math.max(1, Math.round(captureVideo.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(captureVideo.videoHeight * scale));
+      context.drawImage(captureVideo, 0, 0, canvas.width, canvas.height);
       for (const quality of [.7, .52, .35]) {
         const url = canvas.toDataURL('image/jpeg', quality);
         if (url.startsWith('data:image/jpeg;base64,') && url.length <= 44_000) return url.slice(23);
       }
       throw new Error('スライド画像が大きすぎます。');
     }
-    let first;
-    try { first = snapshot(); }
-    catch { throw new Error('Safariがこのプレーヤーの映像読み取りを許可していません。'); }
 
+    try { first = snapshot(); }
+    catch (error) {
+      if (error.name !== 'SecurityError' || !/^https?:\/\//i.test(startingSource)) {
+        throw new Error('Safariでこの動画のスライド画像を読み取れません。');
+      }
+      // Get a single frame from the same source using the browser's normal
+      // anonymous CORS request. Do not reload or change the user's player.
+      captureVideo = doc.createElement('video');
+      captureVideo.crossOrigin = 'anonymous';
+      captureVideo.muted = true;
+      captureVideo.playsInline = true;
+      captureVideo.preload = 'metadata';
+      captureVideo.style.cssText = 'width:1px;height:1px;opacity:.001';
+      captureHost = doc.createElement('div');
+      captureHost.style.cssText = 'position:fixed;inset:0 auto auto 0;pointer-events:none';
+      captureHost.attachShadow({mode:'closed'}).append(captureVideo);
+      doc.documentElement.append(captureHost);
+      captureVideo.src = startingSource;
+    }
+
+    function waitForFrame() {
+      if (captureVideo === video) return Promise.resolve(true);
+      const time = video.currentTime;
+      if (captureVideo.error) return Promise.reject(new Error('配信元からスライド画像を取得できません。'));
+      if (captureVideo.readyState < 1) return Promise.resolve(false);
+      if (Math.abs(captureVideo.currentTime - time) <= 0.05 && captureVideo.readyState >= 2 && !captureVideo.seeking) {
+        return Promise.resolve(true);
+      }
+      return new Promise((resolve, reject) => {
+        let deadline;
+        const finish = (ready) => {
+          clearTimeout(deadline);
+          captureVideo.removeEventListener('seeked', done);
+          captureVideo.removeEventListener('error', failed);
+          ready instanceof Error ? reject(ready) : resolve(ready);
+        };
+        const done = () => finish(captureVideo.readyState >= 2 && Math.abs(captureVideo.currentTime - video.currentTime) <= 2);
+        const failed = () => finish(new Error('配信元からスライド画像を取得できません。'));
+        captureVideo.addEventListener('seeked', done);
+        captureVideo.addEventListener('error', failed);
+        deadline = setTimeout(() => finish(false), 4000);
+        captureVideo.currentTime = time;
+      });
+    }
     const host = doc.createElement('div');
     host.style.cssText = 'all:initial!important;position:fixed!important;display:none;pointer-events:none!important;z-index:2147483644!important;overflow:hidden!important';
     host.setAttribute('lang', 'ja');
     const shadow = host.attachShadow({mode:'closed'});
     doc.documentElement.append(host);
-    const epoch = crypto.randomUUID();
-    const startingSource = video.currentSrc;
+    let waitStart = performance.now();
     let blocks = [], stopped = false, timer, intersectionVisible = true;
 
     function render() {
@@ -85,6 +130,14 @@
       try {
         if (!video.isConnected || video.currentSrc !== startingSource) { stop(); return; }
         if (video.readyState >= 2 && intersectionVisible && !doc.hidden) {
+          if (!await waitForFrame()) {
+            if (!stopped && performance.now()-waitStart>12000) {
+              await api.runtime.sendMessage({type:'captureSlideStatus',session,message:'スライド画像の取得を待っています。'});
+            }
+            return;
+          }
+          if (stopped) return;
+          waitStart = performance.now();
           const response = await api.runtime.sendMessage({type:'captureSlide',session,epoch,jpeg:first ?? snapshot()});
           first = null;
           if (!stopped && response?.ok) {
@@ -92,7 +145,11 @@
             render();
           }
         }
-      } catch { /* Frame capture must not interrupt speech. */ }
+      } catch (error) {
+        // Report frame capture errors independently from speech translation.
+        if (!stopped) api.runtime.sendMessage({type:'captureSlideStatus',session,message:
+          error.name==='SecurityError' ? '配信元がスライド画像の取得を許可していません。' : 'スライド画像を取得できません。'}).catch(()=>{});
+      }
       finally { if (!stopped) timer = setTimeout(poll, 1800); }
     }
 
@@ -120,6 +177,11 @@
       frame.removeEventListener('scroll', render, true);
       resize?.disconnect();
       intersection?.disconnect();
+      if (captureHost) {
+        captureVideo.removeAttribute('src');
+        captureVideo.load();
+        captureHost.remove();
+      }
       host.remove();
     }
 
