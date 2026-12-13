@@ -2,8 +2,10 @@
   if (globalThis.__rTranslateVideoCaptionsV2) return;
   const api = globalThis.browser || globalThis.chrome;
   const tracks = new WeakMap();
+  const selections = new WeakMap();
   const styledRoots = new WeakSet();
   const captionID = 'rtranslate-caption';
+  const inlineAttribute = 'data-rtranslate-inline-captions';
   const captionWidth = 80;
   const lineLimit = 30;
   const inlineFontScale = 0.042;
@@ -11,6 +13,10 @@
   const cueStyle = `
     video::cue(#${captionID}) { line-height: 1.1; white-space: pre-line; background-color: rgba(0, 0, 0, 0.55); }
     video::cue(.${captionID}) { font-size: 0.6em; }
+    video[${inlineAttribute}]::cue(#${captionID}),
+    video[${inlineAttribute}]::cue(.${captionID}) {
+      color: transparent !important; background: transparent !important; text-shadow: none !important;
+    }
   `;
 
   function styleCaptions(media) {
@@ -31,13 +37,17 @@
 
   globalThis.__rTranslateVideoCaptionsV2 = (media, session) => {
     if (media.tagName !== 'VIDEO' || !media.addTextTrack || typeof VTTCue === 'undefined') return;
+    const textTracks = media.textTracks;
     let track;
+    const otherCaptionsShowing = () => Array.from(textTracks ?? []).some(other =>
+      other !== track && (other.kind === 'subtitles' || other.kind === 'captions') && other.mode === 'showing');
     try {
       track = tracks.get(media) ?? media.addTextTrack('subtitles', 'R翻訳 日本語', 'ja');
       tracks.set(media, track);
-      track.mode = 'hidden';
+      track.mode = selections.get(media) !== false && !otherCaptionsShowing() ? 'showing' : 'disabled';
     } catch { return; }
-    try { styleCaptions(media); } catch { /* Keep the native track if styling is unavailable. */ }
+    let inlineAvailable = true;
+    try { styleCaptions(media); } catch { inlineAvailable = false; }
     const document = media.ownerDocument;
     const sources = new WeakMap();
     const frame = document.defaultView;
@@ -120,11 +130,15 @@
       const presentation = media.webkitPresentationMode;
       const native = Boolean(document.fullscreenElement || document.webkitFullscreenElement ||
         media.webkitDisplayingFullscreen || presentation === 'fullscreen' || presentation === 'picture-in-picture');
-      if (track.mode !== 'disabled' && track.mode !== (native ? 'showing' : 'hidden'))
-        track.mode = native ? 'showing' : 'hidden';
+      // Keep the real track selected in the CC menu. Only mute its native
+      // rendering inline, where the Japanese overlay supplies the same cue.
+      const otherShowing = otherCaptionsShowing();
+      if (otherShowing && track.mode === 'showing') track.mode = 'disabled';
+      const selected = track.mode === 'showing';
+      media.toggleAttribute(inlineAttribute, inlineAvailable && !native && selected);
       const text = sources.get(track.activeCues?.[0]) || '';
       const video = media.getBoundingClientRect();
-      if (!text || native || track.mode === 'disabled' || !pageVisible || !video.width || !video.height) {
+      if (!text || native || !inlineAvailable || !selected || !pageVisible || !video.width || !video.height) {
         overlay.style.setProperty('display', 'none', 'important');
         return;
       }
@@ -160,6 +174,8 @@
       render();
     }) : null;
     track.addEventListener('cuechange', render);
+    const trackEvents = ['change', 'addtrack', 'removetrack'];
+    for (const event of trackEvents) textTracks?.addEventListener(event, render);
     for (const event of mediaEvents) media.addEventListener(event, render);
     for (const event of windowEvents) frame.addEventListener(event, render, {capture:true,passive:true});
     document.addEventListener('fullscreenchange', render);
@@ -241,9 +257,12 @@
     return () => {
       stopped = true;
       clearTimeout(timer);
+      selections.set(media, track.mode === 'showing' && !otherCaptionsShowing());
       clear();
       track.mode = 'disabled';
       track.removeEventListener('cuechange', render);
+      for (const event of trackEvents) textTracks?.removeEventListener(event, render);
+      media.removeAttribute(inlineAttribute);
       for (const event of mediaEvents) media.removeEventListener(event, render);
       for (const event of windowEvents) frame.removeEventListener(event, render, true);
       document.removeEventListener('fullscreenchange', render);

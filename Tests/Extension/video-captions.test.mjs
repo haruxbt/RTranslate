@@ -9,9 +9,11 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   const cues = [];
   const calls = [];
   const cueEvents = new Map();
+  const trackEvents = new Map();
+  const english = {kind: 'captions', mode: 'disabled'};
   const track = {
     mode: 'disabled',
-    get activeCues() { return cues.filter(cue => cue.startTime <= 5 && cue.endTime > 5); },
+    get activeCues() { return this.mode === 'disabled' ? null : cues.filter(cue => cue.startTime <= 5 && cue.endTime > 5); },
     addCue(cue) { cues.push(cue); },
     removeCue(cue) { cues.splice(cues.indexOf(cue), 1); },
     addEventListener(name, handler) { cueEvents.set(name, handler); },
@@ -44,16 +46,24 @@ test('Japanese cues are ready before playback and removed when the capture ends'
     removeEventListener(name) { documentEvents.delete(name); },
     createElement
   };
+  const textTracks = [english, {kind: 'metadata', mode: 'showing'}];
+  textTracks.addEventListener = (name, handler) => trackEvents.set(name, handler);
+  textTracks.removeEventListener = name => trackEvents.delete(name);
+  const videoAttributes = new Set();
+  const inlineAttribute = 'data-rtranslate-inline-captions';
   const selectedVideo = {
     getRootNode: () => root,
     ownerDocument,
     getBoundingClientRect: () => ({width:1280,height:720,left:0,bottom:720}),
-    tagName: 'VIDEO', currentTime: 5,
+    tagName: 'VIDEO', currentTime: 5, textTracks,
+    toggleAttribute(name, enabled) { if (enabled) videoAttributes.add(name); else videoAttributes.delete(name); },
+    removeAttribute(name) { videoAttributes.delete(name); },
     addEventListener() {},
     removeEventListener() {},
     addTextTrack(kind, label, language) {
       assert.equal(kind, 'subtitles');
       assert.equal(language, 'ja');
+      textTracks.push(track);
       return track;
     }
   };
@@ -76,7 +86,8 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   vm.runInNewContext(source, context);
 
   const stop = context.__rTranslateVideoCaptionsV2(selectedVideo, 'capture');
-  assert.equal(track.mode, 'hidden');
+  assert.equal(track.mode, 'showing');
+  assert.equal(videoAttributes.has(inlineAttribute), true);
   assert.match(root.adoptedStyleSheets[0].text, /video::cue\(#rtranslate-caption\) \{ line-height: 1\.1; white-space: pre-line;/);
   assert.match(root.adoptedStyleSheets[0].text, /video::cue\(\.rtranslate-caption\) \{ font-size: 0\.6em; \}/);
   const host = hostElements[0];
@@ -143,11 +154,32 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   ownerDocument.fullscreenElement = selectedVideo;
   documentEvents.get('fullscreenchange')();
   assert.equal(track.mode, 'showing');
+  assert.equal(videoAttributes.has(inlineAttribute), false);
   assert.equal(host.style.display, 'none');
   ownerDocument.fullscreenElement = null;
   documentEvents.get('fullscreenchange')();
-  assert.equal(track.mode, 'hidden');
+  assert.equal(track.mode, 'showing');
+  assert.equal(videoAttributes.has(inlineAttribute), true);
   assert.equal(host.style.display, 'block');
+  english.mode = 'showing';
+  trackEvents.get('change')();
+  assert.equal(track.mode, 'disabled');
+  assert.equal(english.mode, 'showing');
+  assert.equal(host.style.display, 'none');
+  await updateSpeech(true, '英語字幕を選んだ後の日本語');
+  assert.equal(host.style.display, 'none');
+  english.mode = 'disabled';
+  trackEvents.get('change')();
+  ownerDocument.fullscreenElement = selectedVideo;
+  documentEvents.get('fullscreenchange')();
+  ownerDocument.fullscreenElement = null;
+  documentEvents.get('fullscreenchange')();
+  assert.equal(track.mode, 'disabled');
+  assert.equal(host.style.display, 'none');
+  track.mode = 'showing';
+  trackEvents.get('change')();
+  assert.equal(host.style.display, 'block');
+  assert.equal(overlay.children[0].textContent, '英語字幕を選んだ後の日本語');
   await updateSpeech(true, '追加の資料を整理したあと、担当の部署へ提出して連絡します。');
   assert.doesNotMatch(cues[0].text, /\n/);
   await updateSpeech(false, '');
@@ -155,11 +187,17 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   const pending = poll();
   assert.equal(calls.at(-1).cursor, 2);
   assert.equal(calls.at(-1).historySession, 'live');
+  track.mode = 'disabled';
+  trackEvents.get('change')();
   stop();
   resolveReply({ok:true, historySession:'live', cursor:3, rows:[{mediaStart:16,mediaEnd:18,japanese:'停止後'}]});
   await pending;
   assert.equal(track.mode, 'disabled');
   assert.equal(hostElements.length, 0);
   assert.equal(cueEvents.size, 0);
+  assert.equal(trackEvents.size, 0);
   assert.deepEqual(cues, []);
+  const stopAgain = context.__rTranslateVideoCaptionsV2(selectedVideo, 'second capture');
+  assert.equal(track.mode, 'disabled');
+  stopAgain();
 });
