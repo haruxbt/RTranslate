@@ -33,7 +33,44 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         checks.testPageReadingChunks()
         checks.testCaptionPages()
         checks.testHistoryStorageMigration()
-        print("PASS: 27 pipeline checks")
+        checks.testVideoStudyArchive()
+        print("PASS: 28 pipeline checks")
+    }
+    func testVideoStudyArchive() {
+        let first = StudyVideo(page: URL(string: "https://EXAMPLE.test/video?v=abc&utm_source=one&token=remove#somewhere")!, title: "Title")!
+        let second = StudyVideo(page: URL(string: "https://example.test/video?utm_source=two&v=abc")!, title: "Updated title")!
+        XCTAssertEqual(first.id, second.id)
+        XCTAssertEqual(first.page.absoluteString, "https://example.test/video?v=abc")
+        XCTAssertFalse(first.id == StudyVideo(page: second.page, slot: 1, title: "Another")!.id)
+        XCTAssertFalse(first.id == StudyVideo(page: URL(string: "https://example.test/video?v=other")!, title: "Another")!.id)
+        var study = VideoStudy(video: first)
+        let session = UUID()
+        var original = TranscriptLine(english: "A specific passage", audioEnd: nil, finalAt: 0)
+        original.sessionID = session
+        original.mediaStart = 12; original.mediaEnd = 14
+        var again = TranscriptLine(english: "A specific passage.", audioEnd: nil, finalAt: 0)
+        again.sessionID = UUID(); again.japanese = "確定訳"
+        again.mediaStart = 12.5; again.mediaEnd = 14.5
+        var later = TranscriptLine(english: "A specific passage", audioEnd: nil, finalAt: 0)
+        later.sessionID = session
+        later.mediaStart = 40; later.mediaEnd = 43
+        study.merge([original, again, later])
+        study.merge([original])
+        XCTAssertEqual(study.lines.count, 3)
+        XCTAssertEqual(study.orderedLines.map(\.id), [again.id, later.id])
+        XCTAssertEqual(study.coverage, [12...14.5, 40...43])
+        var unclocked = TranscriptLine(english: "Unclocked", audioEnd: nil, finalAt: 0)
+        unclocked.sessionID = UUID()
+        study.merge([unclocked])
+        XCTAssertEqual(study.orderedLines.last?.id, unclocked.id)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = VideoStudyStore(folder: folder)
+        do {
+            try store.save(study)
+            XCTAssertEqual(try store.list().map(\.id), [first.id])
+            XCTAssertEqual(try store.read(id: first.id).lines.count, 4)
+        } catch { preconditionFailure(error.localizedDescription) }
     }
     func testHistoryStorageMigration() {
         let fm = FileManager.default

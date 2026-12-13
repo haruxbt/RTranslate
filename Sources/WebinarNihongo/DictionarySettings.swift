@@ -34,6 +34,7 @@ struct DictionarySettings: View {
             .sorted { $0.word.localizedStandardCompare($1.word) == .orderedAscending }
     }
 
+    @State private var reportingQuality = false
     var body: some View {
         let shareable = Set(shared.unpublished)
         let personal = Set(shared.personal)
@@ -63,6 +64,7 @@ struct DictionarySettings: View {
                     Button("共有候補 \(shareable.count)件") { draft.review = true }
                 }
             }.font(.caption)
+            Button("音声認識・翻訳の誤りを報告…") { reportingQuality = true }
             tableRow("単語", "読み方", "アクセント", entry: nil)
                 .font(.caption).foregroundStyle(.secondary)
                 .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
@@ -95,6 +97,7 @@ struct DictionarySettings: View {
         .padding(24)
         .onAppear { shared.refreshPersonal(); openRequestedWord() }
         .onChange(of: model.dictionaryRequest) { _, _ in openRequestedWord() }
+        .sheet(isPresented: $reportingQuality) { QualityReportView(lines: model.lines, initialIndex: nil) }
         .sheet(isPresented: $draft.review) {
             DictionarySharing(candidates: shared.unpublished)
         }

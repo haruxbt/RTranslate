@@ -53,6 +53,7 @@ public struct TranscriptLine: Identifiable, Codable, Sendable {
     public var translationInput: String?
     public var originalJapanese: String?
     public var sessionID: UUID?
+    public var studyVideo: StudyVideo?
     public var mediaStart: Double?
     public var mediaEnd: Double?
     public var skipTranslation: Bool?

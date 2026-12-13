@@ -10,6 +10,7 @@
     current.stopped=true;
     current.stopHeartbeat?.();
     current.stopCaptions?.();
+    current.stopSlides?.();
     current.capture?.stop();
     if(current.processor){
       current.processor.port.postMessage({stop:true});
@@ -103,7 +104,7 @@
       const used=Math.floor(position/16000);samples.splice(0,used);position-=used*16000;return out;
     };
   }
-  function makePCMRun(session, lookahead=false) {
+  function makePCMRun(session) {
     const run={session,stopped:false,queue:[],buffer:[],sequence:0,sending:false,sourceSequence:0};current=run;
     let convert,rate,mediaStart;
     run.canAcceptAudio=()=>run.queue.length<8;
@@ -141,7 +142,7 @@
       const bytes=new Uint8Array(16000), view=new DataView(bytes.buffer);
       chunk.forEach((sample,i)=>{const v=Math.max(-1,Math.min(1,sample));view.setInt16(i*2,Math.round(v*(v<0?32768:32767)),true);});
       let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
-      run.queue.push({sequence:run.sequence,pcm:btoa(binary),...(lookahead&&run.sequence===0?{mediaStart}:{})});
+      run.queue.push({sequence:run.sequence,pcm:btoa(binary),...(Number.isFinite(mediaStart)&&run.sequence===0?{mediaStart}:{})});
       run.sequence++;
     }
     run.fail=fail;
@@ -208,7 +209,8 @@
     if(sourceURL&&/\.m3u8$/i.test(sourceURL.pathname)){
       if(media.mediaKeys)throw new Error('保護された動画は取得できません。');
       const lookahead=request.lookahead===true;
-      const run=makePCMRun(request.session,lookahead);
+      const run=makePCMRun(request.session);
+      run.media=media;
       monitorPlayback(run,media,lookahead);
       const {createHLSCapture}=await import(api.runtime.getURL('hls-decoder.mjs'));
       if(token!==generation)throw new Error('音声取得を取り消しました');
@@ -250,7 +252,7 @@
     if(token!==generation)throw new Error('音声接続を取り消しました');
     if(graph.context.state!=='running')throw new Error('動画を再生してから、もう一度翻訳開始を押してください。');
     const processor=new AudioWorkletNode(graph.context,'webinar-pcm-collector',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
-    const run=makePCMRun(request.session);run.graph=graph;run.processor=processor;
+    const run=makePCMRun(request.session);run.media=media;run.graph=graph;run.processor=processor;
     run.onEnded=()=>processor.port.postMessage({finish:true});
     monitorPlayback(run,media);
     processor.onprocessorerror=()=>run.fail('タブの音声処理でエラーが発生したため停止しました。');
@@ -279,6 +281,18 @@
       start(request).then(()=>{if(preparingSession===request.session)preparingSession=null;return api.runtime.sendMessage({type:'captureReady',session:request.session});},
         error=>{if(current?.session===request.session||preparingSession===request.session)stop();return api.runtime.sendMessage({type:'captureError',session:request.session,error:error.message});}).catch(()=>{});
       return {ok:true,preparing:true};
+    }
+    if(request.type==='slideToggle') {
+      if(!current || current.session!==request.session || !current.media || current.media.tagName!=='VIDEO')
+        return {ok:false,error:'動画の翻訳を開始してください。'};
+      if(current.stopSlides) {
+        current.stopSlides(); current.stopSlides=null;
+        return {ok:true,slides:false};
+      }
+      try {
+        current.stopSlides=globalThis.__rTranslateSlideOverlay(current.media,request.session);
+        return {ok:true,slides:true};
+      } catch(error) { return {ok:false,error:error.message}; }
     }
     if(request.type==='captureStop'){if(current?.session===request.session || pendingSession===request.session || preparingSession===request.session)stop();return {ok:true};}
   };

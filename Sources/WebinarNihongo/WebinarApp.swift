@@ -25,6 +25,9 @@ struct WebinarApp: App {
             AppSettings(model: model).frame(width: 780, height: 740)
                 .translationTask(model.translationConfig) { session in await model.translationPrepared(session) }
         }.windowResizability(.contentSize)
+        Window("R翻訳 — 視聴記録", id: "study") {
+            StudyLibraryView(archive: model.studyArchive, canScan: !model.running && !model.busy)
+        }.defaultSize(width: 920, height: 680)
         MenuBarExtra { MenuContent(model: model) } label: {
             BrandStatusIcon(model: model)
         }
@@ -66,6 +69,7 @@ struct MenuContent: View {
         if model.updates.checkFailed || model.updates.modelCheckFailed { Button("更新を確認できませんでした・再確認…") { model.settingsPage = .overview; openWindow(id: "preferences"); NSApp.activate(ignoringOtherApps: true) } }
         if !model.assets.ready { Button("モデルの準備が必要です…") { model.settingsPage = .models; openWindow(id: "preferences"); NSApp.activate(ignoringOtherApps: true) } }
         Text(model.running ? (model.status.contains("音声未検出") ? "音声が届いていません" : "翻訳中") : "停止中")
+        Button("視聴記録を開く") { openWindow(id: "study"); NSApp.activate(ignoringOtherApps: true) }
         Button("タイムラインを表示") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
         Button("設定…") { model.settingsPage = .overview; openWindow(id: "preferences"); NSApp.activate(ignoringOtherApps: true) }
         Button("停止") { model.stop() }.disabled(!model.running && !model.busy)

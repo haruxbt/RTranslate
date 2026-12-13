@@ -87,6 +87,9 @@ final class AppModel: ObservableObject {
     private var historyTicks = 0
     private let historyURL = HistoryStorage.current(in: FileManager.default.urls(
         for: .applicationSupportDirectory, in: .userDomainMask)[0])
+    let studyArchive = StudyArchive(folder: FileManager.default.urls(
+        for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("RTranslate/History/Studies", isDirectory: true))
     @Published var backend = UserDefaults.standard.string(forKey: "translationBackend") ?? "PLaMo" {
         didSet { UserDefaults.standard.set(backend, forKey: "translationBackend") }
     }
@@ -119,6 +122,9 @@ final class AppModel: ObservableObject {
     private let apple = AppleTranslator()
     private let plamo = PlamoTranslator()
     private let ocr = SlideOCR()
+    private let browserOCR = SlideOCR()
+    private var browserSlideEpoch: String?
+    private var browserSlideBusy = false
     private var gate = FinalRangeGate()
     private var generation = UUID()
     private var origin: Double?
@@ -234,19 +240,21 @@ final class AppModel: ObservableObject {
         }
     }
     func persistHistory() {
-        guard historyDirty, historyWritable else { return }
+        guard historyDirty, historyWritable else { studyArchive.flush(); return }
         do {
             var stored = lines
             if let buffered = assembler.snapshot {
                 var line = makeLine(buffered)
                 line.note = "確定英文をまとめ中に保存。再開後に未翻訳を再試行できます。"
                 stored.append(line)
+                studyArchive.record(line)
             }
             let data = try JSONEncoder().encode(stored)
             try FileManager.default.createDirectory(at: historyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: historyURL, options: .atomic)
             historyDirty = false; historyState = "このMacに保存済み · \(lines.count)件"
         } catch { historyState = "履歴の保存に失敗しました。履歴を書き出してください：\(error.localizedDescription)" }
+        studyArchive.flush()
     }
     func importHistory() {
         guard !running, !busy, pendingCount == 0 else { return }
@@ -364,8 +372,9 @@ final class AppModel: ObservableObject {
         status = reason == "操作による停止" ? "停止しました（未確定の英語は保存しません）" : reason
         for unit in assembler.flush(reason: "停止時の確定英文") { addUnit(unit, enqueue: false) }
         bufferingEnglish = false
+        studyArchive.flush()
         writeMeasurement("capture_stopping", ["reason": reason])
-        generation = UUID(); slideGeneration = UUID()
+        generation = UUID(); slideGeneration = UUID(); browserSlideEpoch = nil; slides = []
         livePreviewRequest = nil; cropBusy = false
         sharingPicker.deactivate(); selectedFilter = nil; systemTargetSelected = false; selected = 0
         startTask?.cancel(); startTask = nil
@@ -425,6 +434,7 @@ final class AppModel: ObservableObject {
         var line = TranscriptLine(id: unit.id, english: unit.english, audioEnd: unit.audioEnd, finalAt: ProcessInfo.processInfo.systemUptime)
         line.mediaStart = unit.mediaStart; line.mediaEnd = unit.mediaEnd
         line.recognizedAt = unit.recognizedAt; line.segmentationReason = unit.reason; line.sessionID = sessionID
+        line.studyVideo = studyArchive.video(for: sessionID)
         let recent = lines.suffix(2).filter { $0.sessionID == sessionID }.map(\.english).joined(separator: " ")
         let corrected = ListeningText.correctSecurityTerms(unit.english, context: String(recent.suffix(600)))
         line.translationInput = ListeningText.english(corrected, smooth: listening.smooth, corrections: [])
@@ -436,6 +446,7 @@ final class AppModel: ObservableObject {
         if line.skipTranslation == true { line.note = "相づち・フィラーのみのため読み上げ省略（原文は保存）" }
         else if !enqueue { line.note = "停止：未翻訳・原文を保存" }
         lines.append(line)
+        studyArchive.record(line)
         if enqueue && line.skipTranslation != true { pending.append(line.id) }
         pendingCount = pending.count
         logLine("english_final", line)
@@ -478,6 +489,7 @@ final class AppModel: ObservableObject {
                     lines[index].note = "翻訳完了"
                     let mediaStart = browserLookahead && lines[index].sessionID == sessionID ? lines[index].mediaStart : nil
                     if BrowserPlaybackClock.isDue(mediaStart, at: browserVideoPosition) { subtitle = japanese }
+                    studyArchive.record(lines[index])
                     logLine("japanese", lines[index])
                     pending.removeFirst(); pendingCount = pending.count
                     let passages = browserAudio != nil ? CaptionPages.split(japanese) : [japanese]
@@ -541,33 +553,70 @@ final class AppModel: ObservableObject {
             defer { frameBusy = false }
             do {
                 guard let event = try await ocr.detect(pixel, region: region), generation == token, ocrEnabled else { return }
-                if case .changed = event {
-                    slideGeneration = UUID(); slideTask?.cancel(); slides = []; return
-                }
-                guard case let .ready(texts) = event else { return }
-                slideGeneration = UUID(); let version = slideGeneration
-                slideTask?.cancel()
-                slides = texts.enumerated().map { SlideBlock(id: $0.offset + 1, english: $0.element) }
-                slideTask = Task {
-                    do {
-                    for block in slides {
-                        while pendingCount > 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(250)) }
-                        guard !Task.isCancelled, generation == token, slideGeneration == version, ocrEnabled else { return }
-                        let key = backend + ":" + block.english
-                        let translator: TextTranslator = backend == "Apple" ? apple : plamo
-                        plamo.glossary = listening.activeTerms(for: block.english)
-                        let translated: String
-                        if let cached = slideCache[key] { translated = cached }
-                        else { translated = try await translator.translate(block.english, context: "") }
-                        guard !Task.isCancelled, slideGeneration == version else { return }
-                        if slideCache.count > 1000 { slideCache = [:] }
-                        slideCache[key] = translated
-                        if let index = slides.firstIndex(where: { $0.id == block.id }) { slides[index].japanese = translated }
-                    }
-                    } catch { if !Task.isCancelled, slideGeneration == version { status = "スライド翻訳失敗：\(error.localizedDescription)" } }
-                }
+                applySlideEvent(event, browser: false)
             } catch { status = "スライド認識：\(error.localizedDescription)" }
         }
+    }
+    private func applySlideEvent(_ event: SlideEvent, browser: Bool) {
+        slideGeneration = UUID()
+        let version = slideGeneration
+        slideTask?.cancel()
+        slideTask = nil
+        guard case let .ready(blocks) = event else { slides = []; return }
+        slides = blocks
+        let token = generation
+        slideTask = Task {
+            let translator: TextTranslator = backend == "Apple" ? apple : plamo
+            for block in blocks {
+                while pendingCount > 0, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                guard !Task.isCancelled, generation == token, slideGeneration == version,
+                      browser || ocrEnabled else { return }
+                let key = backend + ":" + block.english
+                do {
+                    let translated: String
+                    if let cached = slideCache[key] { translated = cached }
+                    else {
+                        plamo.glossary = listening.activeTerms(for: block.english)
+                        translated = try await translator.translate(block.english, context: "Presentation slide")
+                    }
+                    guard !Task.isCancelled, slideGeneration == version else { return }
+                    if slideCache.count > 1000 { slideCache.removeAll() }
+                    slideCache[key] = translated
+                    if let index = slides.firstIndex(where: { $0.id == block.id }) { slides[index].japanese = translated }
+                } catch {
+                    if !browser && !Task.isCancelled && slideGeneration == version {
+                        status = "スライド翻訳失敗：\(error.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+
+    private func browserSlide(_ request: [String: Any]) async throws -> [String: Any] {
+        guard running, browserAudio != nil,
+              let epoch = request["epoch"] as? String, UUID(uuidString: epoch) != nil,
+              let encoded = request["jpeg"] as? String, encoded.count <= 44_000,
+              let jpeg = Data(base64Encoded: encoded) else { throw AppError.message("スライド画像を確認できません") }
+        guard !browserSlideBusy else { return ["ok": true, "blocks": []] }
+        browserSlideBusy = true
+        defer { browserSlideBusy = false }
+        let token = generation
+        if browserSlideEpoch != epoch {
+            browserSlideEpoch = epoch
+            applySlideEvent(.changed, browser: true)
+            await browserOCR.reset()
+        }
+        let event = try await browserOCR.detect(jpeg: jpeg)
+        guard generation == token, browserSlideEpoch == epoch else { return ["ok": true, "blocks": []] }
+        if let event { applySlideEvent(event, browser: true) }
+        let blocks: [[String: Any]] = slides.compactMap { block in
+            guard let text = block.japanese else { return nil }
+            return ["id": block.id, "text": text, "x": block.bounds.minX,
+                    "y": 1 - block.bounds.maxY, "width": block.bounds.width, "height": block.bounds.height]
+        }
+        return ["ok": true, "blocks": blocks]
     }
     func readAgain(_ line: TranscriptLine) {
         guard !pageReading, let text = line.japanese else { return }
@@ -804,7 +853,7 @@ final class AppModel: ObservableObject {
                     }
                 }
                 if selection["history"] == true {
-                    historyWritable = false; lines = []; historyDirty = false
+                    historyWritable = false; lines = []; historyDirty = false; studyArchive.reset()
                     voice.speed = SpeechPacing.defaultSpeed; voice.volume = 0.6; voice.speakerID = 2; voice.autoSpeed = true
                     if let domain = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: domain) }
                 }
@@ -841,12 +890,17 @@ final class AppModel: ObservableObject {
                       let raw = request["url"] as? String, raw.count <= 8000, let url = URL(string: raw),
                       ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw AppError.message("対象タブを確認してください") }
                 sharingPicker.deactivate(); selectedFilter = nil; systemTargetSelected = false; selected = 0
+                browserSlideEpoch = nil
+                slideGeneration = UUID(); slideTask?.cancel(); slides = []
                 browserSession = key; browserSequence = 0; lastStopReason = nil; browserFinished = false
                 origin = nil; browserMediaStart = nil; browserVideoPosition = nil; browserClock = BrowserPlaybackClock()
                 browserLookahead = request["lookahead"] as? Bool == true
                 voice.setVideoPosition(nil)
                 sessionID = UUID(); browserHistoryID = sessionID; browserPageURL = pageIdentity(url); beginTimelineSession()
                 targetName = String((request["title"] as? String ?? url.host ?? "Safari").prefix(300))
+                if let video = StudyVideo(page: url, slot: request["videoSlot"] as? Int ?? 0, title: targetName) {
+                    studyArchive.begin(video, session: sessionID)
+                }
                 applyBrowserSettings(request["settings"] as? [String: Any] ?? [:])
                 if browserLookahead && voice.engine != "VOICEVOX" {
                     browserLookahead = false; browserSession = nil
@@ -946,6 +1000,13 @@ final class AppModel: ObservableObject {
                     }
                 }
                 return ["ok": true]
+            case "slideFrame": return try await browserSlide(request)
+            case "slideStop":
+                if let epoch = request["epoch"] as? String, browserSlideEpoch == epoch {
+                    browserSlideEpoch = nil
+                    applySlideEvent(.changed, browser: true)
+                }
+                return ["ok": true]
             case "pcm":
                 guard running, let browserAudio else {
                     throw AppError.message("音声取得は停止しています：\(lastStopReason ?? status)。翻訳を開始し直してください。")
@@ -956,11 +1017,12 @@ final class AppModel: ObservableObject {
                 if seq < browserSequence { return ["ok": true] } // acknowledged retry, not duplicated input
                 guard !browserInputEnding else { throw AppError.message("動画の音声入力は終了しました。") }
                 guard seq == browserSequence else { stop(reason: "音声区間が欠けたため停止しました"); throw AppError.message("音声転送の順序が一致しません") }
-                if browserLookahead && seq == 0 {
-                    guard let position = request["mediaStart"] as? Double, position.isFinite, position >= 0 else {
+                if seq == 0 {
+                    if let position = request["mediaStart"] as? Double, position.isFinite, position >= 0 {
+                        browserMediaStart = position
+                    } else if browserLookahead {
                         throw AppError.message("先読み音声の開始位置を確認できません。")
                     }
-                    browserMediaStart = position
                 }
                 browserSequence += 1; browserWatchdog.packet(at: ProcessInfo.processInfo.systemUptime)
                 browserAudio.consumePCM16(data)

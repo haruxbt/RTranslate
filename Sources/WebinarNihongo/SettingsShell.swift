@@ -116,11 +116,16 @@ struct OverviewSettings: View {
 }
 struct HistorySettings: View {
     @ObservedObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
     var body: some View { ScrollView { VStack(alignment: .leading, spacing: 18) {
         SettingsHeading(title: "履歴", subtitle: "このMacに保存した原文と日本語訳を管理します。")
         SettingsCard { HStack(spacing: 28) { statistic("保存済み", "\(model.lines.count)件"); statistic("保存期間", "3か月"); statistic("保存する内容", "原文・日本語訳") } }
         SettingsCard { VStack(alignment: .leading, spacing: 10) { Text("音声・映像は保存しません。").font(.headline); Text("期間を過ぎた履歴は自動削除します。書き出したファイルや手動バックアップは対象外です。").font(.caption).foregroundStyle(.secondary) } }
-        Button("履歴を書き出す") { model.export() }.buttonStyle(.borderedProminent)
+        HStack {
+            Button("視聴記録を開く") { openWindow(id: "study"); NSApp.activate(ignoringOtherApps: true) }.buttonStyle(.borderedProminent)
+            Button("履歴を書き出す") { model.export() }
+        }
+        Text("動画ごとの視聴記録は、履歴データの削除までこのMacに保存します。").font(.caption).foregroundStyle(.secondary)
         Text(model.historyState).font(.caption).foregroundStyle(.secondary)
         DisclosureGroup("保存の詳しいルール") { VStack(alignment: .leading, spacing: 10) { Text("保存上限は50,000区間です。3か月以内の履歴は上限でも消さず、取得を停止します。起動時と1時間ごとに期限切れを削除します。未確定の英語は保存しません。"); Text("URL・動画時刻に同期した過去訳の再利用は未実装です。"); Button("以前の履歴を追加") { model.importHistory() }.disabled(model.running || model.busy || model.pendingCount > 0) }.font(.caption).padding(.top, 8) }
     }.padding(24) } }

@@ -43,32 +43,3 @@ struct DictionarySharing: View {
         }.padding(24).frame(width: 490)
     }
 }
-
-struct RecognitionReport: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var actual = ""
-    @State private var expected = ""
-
-    var body: some View {
-        let from = actual.trimmingCharacters(in: .whitespacesAndNewlines)
-        let to = expected.trimmingCharacters(in: .whitespacesAndNewlines)
-        let url = GitHubDraft.shareableTerm(from) && GitHubDraft.shareableTerm(to) && from != to
-            ? GitHubDraft.issue(repository: "RTranslate", title: "音声認識の誤り",
-                                body: "認識された語句　\(from)\n正しい語句　\(to)")
-            : nil
-        VStack(alignment: .leading, spacing: 14) {
-            Text("音声認識の誤りを報告").font(.title2.bold())
-            TextField("認識された語句（例 Phydo）", text: $actual).textFieldStyle(.roundedBorder)
-            TextField("正しい語句（例 FIDO）", text: $expected).textFieldStyle(.roundedBorder)
-            Text("単語や短い語句を入力してください。公開前にGitHubで確認や追記ができます。")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Spacer()
-                Button("キャンセル") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("GitHubの投稿画面を開く") {
-                    if let url, NSWorkspace.shared.open(url) { dismiss() }
-                }.buttonStyle(.borderedProminent).disabled(url == nil)
-            }
-        }.padding(24).frame(width: 470)
-    }
-}
