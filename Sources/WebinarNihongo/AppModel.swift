@@ -627,7 +627,7 @@ final class AppModel: ObservableObject {
             while !Task.isCancelled, slideGeneration == version,
                   let block = slides.filter({
                       $0.japanese == nil && !browserSlideFailures.contains($0.english)
-                  }).max(by: { $0.bounds.height < $1.bounds.height }) {
+                  }).max(by: { $0.lineHeight < $1.lineHeight }) {
                 let key = backend + ":" + block.english
                 do {
                     plamo.glossary = listening.activeTerms(for: block.english)
@@ -677,13 +677,17 @@ final class AppModel: ObservableObject {
             }
         }
         let blocks: [[String: Any]] = slides.compactMap { block in
-            guard let text = block.japanese else { return nil }
+            guard let text = block.japanese,
+                  text.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(block.english) != .orderedSame
+            else { return nil }
             return ["id": block.id, "text": text, "x": block.bounds.minX,
-                    "y": 1 - block.bounds.maxY, "width": block.bounds.width, "height": block.bounds.height]
+                    "y": 1 - block.bounds.maxY, "width": block.bounds.width, "height": block.bounds.height,
+                    "lineHeight": block.lineHeight]
         }
         let slideMessage: String
         if !blocks.isEmpty { slideMessage = "スライド翻訳を表示中" }
         else if slides.isEmpty { slideMessage = browserSlideOCRError ?? "スライドの文字を確認中…" }
+        else if slides.allSatisfy({ $0.japanese != nil }) { slideMessage = "スライドは原文のまま表示しています。" }
         else if slides.allSatisfy({ browserSlideFailures.contains($0.english) }) {
             slideMessage = "スライドを翻訳できませんでした。モデルの状態を確認してください。"
         } else { slideMessage = "スライドを翻訳中…" }

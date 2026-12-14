@@ -19,6 +19,7 @@ function fixture({readable = true} = {}) {
     },
     addEventListener() {},
     removeEventListener() {},
+    createTextNode: text => ({textContent:text}),
     documentElement: {append(element) { host = element; created++; }},
     createElement(tag) {
       return tag === 'canvas' ? {
@@ -28,6 +29,7 @@ function fixture({readable = true} = {}) {
           return 'data:image/jpeg;base64,YWJj';
         }
       } : {
+        append(node) { this.textContent = (this.textContent ?? '') + (node.textContent ?? ''); },
         style:{setProperty(name, value) { this[name] = value; }}, setAttribute() {}, remove() { this.removed = true; },
         attachShadow() { this.shadow = {replaceChildren(...children) { this.children = children; }}; return this.shadow; }
       };

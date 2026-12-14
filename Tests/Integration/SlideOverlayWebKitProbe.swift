@@ -45,9 +45,13 @@ struct SlideOverlayWebKitProbe {
             return shadow;
           };
           const english = 'Agenda';
-          const japanese = '議題';
+          const japanese = 'アジェンダ';
+          const heading = 'AIがサイバーセキュリティを根底から変えた';
           window.browser = {runtime: {sendMessage: async () => ({
-            ok: true, blocks: [{text: japanese, x: .05, y: .20, width: .14, height: .05}]
+            ok: true, blocks: [
+              {text: japanese, x: .05, y: .20, width: .04, height: .05},
+              {text: heading, x: .05, y: .36, width: .34, height: .13, lineHeight: .05}
+            ]
           })}};
           \(source)
           const stop = window.__rTranslateSlideOverlay(video, 'test-session');
@@ -66,8 +70,23 @@ struct SlideOverlayWebKitProbe {
           const block = shadow.firstElementChild;
           if (block.textContent !== japanese) throw Error('Japanese text missing for ' + english);
           const bounds = block.getBoundingClientRect();
-          assertGeometry(block, [60, 100, 112, bounds.height]);
-          if (bounds.height <= 0) throw Error('Japanese text has no painted area');
+          const title = shadow.children[1];
+          if (bounds.left !== 60 || bounds.top !== 100 || bounds.width <= 32) {
+            throw Error('Agenda must extend past the original English width');
+          }
+          if (getComputedStyle(title).fontSize !== getComputedStyle(block).fontSize) {
+            throw Error('A multi-line source must use its individual line height');
+          }
+          if (title.textContent !== heading) throw Error('The heading is incomplete');
+          const line = docLine(title);
+          if (line.getBoundingClientRect().height > docLine(block).getBoundingClientRect().height * 1.5) {
+            throw Error('Japanese heading wrapped inside the English width');
+          }
+          function docLine(element) {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return range;
+          }
           video.style.left = '40px';
           window.dispatchEvent(new Event('scroll'));
           assertGeometry(host, [40, 10, 800, 450]);

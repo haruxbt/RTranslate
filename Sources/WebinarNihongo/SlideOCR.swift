@@ -7,6 +7,7 @@ struct SlideBlock: Identifiable {
     let id: Int
     let english: String
     let bounds: CGRect
+    let lineHeight: CGFloat
     var japanese: String?
 }
 enum SlideEvent { case changed; case ready([SlideBlock]) }
@@ -44,7 +45,7 @@ actor SlideOCR {
         }
         // Speaker motion can prevent the full video from becoming visually still.
         // Compare recognized slide text and retain a little tolerance for OCR box jitter.
-        let blocks = try recognize(image)
+        let blocks = try recognize(image, groupLines: true)
         previousJPEG = jpeg
         let unchanged = blocks.count == browserBlocks.count && zip(blocks, browserBlocks).allSatisfy { a, b in
             a.english == b.english && abs(a.bounds.midX - b.bounds.midX) < 0.025 &&
@@ -70,7 +71,7 @@ actor SlideOCR {
         return .ready(try recognize(cropped))
     }
 
-    private func recognize(_ cropped: CGImage) throws -> [SlideBlock] {
+    private func recognize(_ cropped: CGImage, groupLines: Bool = false) throws -> [SlideBlock] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate; request.recognitionLanguages = ["en-US"]
         request.usesLanguageCorrection = true
@@ -79,10 +80,13 @@ actor SlideOCR {
             if abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.02 { return $0.boundingBox.midY > $1.boundingBox.midY }
             return $0.boundingBox.minX < $1.boundingBox.minX
         }
-        let blocks = observations.prefix(40).enumerated().compactMap { index, observation -> SlideBlock? in
+        let lines = observations.prefix(40).compactMap { observation -> SlideTextRegion? in
             guard let text = observation.topCandidates(1).first?.string, text.contains(where: \.isLetter) else { return nil }
-            return SlideBlock(id: index + 1, english: text, bounds: observation.boundingBox)
+            return SlideTextRegion(text: text, bounds: observation.boundingBox)
         }
-        return blocks
+        let regions = groupLines ? SlideTextRegion.group(lines) : lines
+        return regions.enumerated().map { index, region in
+            SlideBlock(id: index + 1, english: region.text, bounds: region.bounds, lineHeight: region.lineHeight)
+        }
     }
 }

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import WebinarCore
 func XCTAssertTrue(_ value: Bool) { precondition(value) }
@@ -10,6 +11,7 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         checks.testSeparateSentencesEmitInOrder()
         checks.testShortSentenceGrouping()
         checks.testStableSlidesOnlyOncePerChange()
+        checks.testSlideTextRegions()
         checks.testSpeechAccelerationWithoutSlowingUserChoice()
         checks.testSentenceIsNotCutAt22Words()
         checks.testConditionalContinuation()
@@ -34,7 +36,7 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         checks.testCaptionPages()
         checks.testHistoryStorageMigration()
         checks.testVideoStudyArchive()
-        print("PASS: 28 pipeline checks")
+        print("PASS: pipeline checks")
     }
     func testVideoStudyArchive() {
         let first = StudyVideo(page: URL(string: "https://EXAMPLE.test/video?v=abc&utm_source=one&token=remove#somewhere")!, title: "Title")!
@@ -405,6 +407,28 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         let full = (0..<100).map { "term\($0) = value" }.joined(separator: "\n")
         XCTAssertTrue((try? DictionaryEdit.applying(to: full, original: nil, source: "new", target: "value")) == nil)
         XCTAssertTrue((try? DictionaryEdit.applying(to: full, original: "term1", source: "term1", target: "updated")) != nil)
+    }
+
+    func testSlideTextRegions() {
+        let first = SlideTextRegion(text: "AI Has Upended",
+            bounds: CGRect(x: 0.05, y: 0.55, width: 0.41, height: 0.071))
+        let second = SlideTextRegion(text: "Cybersecurity",
+            bounds: CGRect(x: 0.049, y: 0.45, width: 0.36, height: 0.070))
+        let right = SlideTextRegion(text: "Speaker name",
+            bounds: CGRect(x: 0.71, y: 0.46, width: 0.20, height: 0.068))
+        let grouped = SlideTextRegion.group([second, right, first])
+        XCTAssertEqual(grouped.map(\.text), ["AI Has Upended Cybersecurity", "Speaker name"])
+        XCTAssertEqual(grouped.first?.bounds, first.bounds.union(second.bounds))
+        XCTAssertEqual(grouped.first?.lineHeight, first.lineHeight)
+
+        let bullet1 = SlideTextRegion(text: "01 How AI changed security",
+            bounds: CGRect(x: 0.1, y: 0.5, width: 0.3, height: 0.04))
+        let bullet2 = SlideTextRegion(text: "02 What governance requires",
+            bounds: CGRect(x: 0.1, y: 0.45, width: 0.3, height: 0.04))
+        XCTAssertEqual(SlideTextRegion.group([bullet1, bullet2]).count, 2)
+        let body = SlideTextRegion(text: "Ransom payments by quarter",
+            bounds: CGRect(x: 0.05, y: 0.51, width: 0.20, height: 0.025))
+        XCTAssertEqual(SlideTextRegion.group([body, first]).count, 2)
     }
 
 }

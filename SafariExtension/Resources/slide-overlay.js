@@ -81,6 +81,19 @@
     let waitStart = performance.now();
     let blocks = [], stopped = false, timer, intersectionVisible = true;
 
+    const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja') : null;
+    const particles = new Set(['は', 'が', 'を', 'に', 'へ', 'で', 'と', 'も', 'の']);
+    function appendText(element, text) {
+      // Natural width is preferred. These break points are used only near
+      // the edge of the video, after punctuation, spaces or Japanese particles.
+      for (const {segment} of segmenter?.segment(text) ?? [{segment:text}]) {
+        element.append(doc.createTextNode(segment));
+        if (particles.has(segment) || /[、。，；!?！？\s]$/.test(segment)) {
+          element.append(doc.createElement('wbr'));
+        }
+      }
+    }
+
     function render() {
       const rect = video.getBoundingClientRect();
       const native = doc.fullscreenElement || doc.webkitFullscreenElement ||
@@ -113,14 +126,21 @@
       host.style.setProperty('display', 'block', 'important');
       shadow.replaceChildren(...blocks.map(block => {
         const element = doc.createElement('span');
-        element.textContent = block.text;
-        element.title = block.text;
-        element.style.cssText = 'position:absolute;display:block;box-sizing:border-box;padding:0 2px;white-space:normal;overflow-wrap:anywhere;' +
-          'font:600 14px/1.13 system-ui,sans-serif;color:#181a22;background:rgba(255,255,255,.96);border-radius:2px;';
-        const sizeForBox = width * block.width / Math.max(1, Array.from(block.text).length);
-        const fontSize = Math.max(10, Math.min(32, height * block.height * .86, Math.max(12, sizeForBox * 1.7)));
-        Object.assign(element.style, {left:x+width*block.x+'px',top:y+height*block.y+'px',
-          width:width*block.width+'px',fontSize:fontSize+'px',maxHeight:Math.max(2.3*fontSize,height*block.height)+'px',overflow:'hidden'});
+        const text = block.text.replace(/\s+/gu, ' ').trim();
+        const left = x + width * block.x;
+        const available = Math.max(0, rect.width - left - 2);
+        element.title = text;
+        element.style.cssText = 'position:absolute;display:block;box-sizing:border-box;padding:0 2px;' +
+          'width:max-content;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;' +
+          'font:600 14px/1.13 system-ui,sans-serif;color:#181a22;background:#fff;border-radius:2px;';
+        // The height of a source line determines type size, even for a heading
+        // made from multiple lines. Source width only determines what to cover.
+        const sourceLine = block.lineHeight > 0 && block.lineHeight <= block.height ? block.lineHeight : block.height;
+        const fontSize = Math.max(8, Math.round(height * sourceLine / 2) * 2);
+        Object.assign(element.style, {left:left+'px',top:y+height*block.y+'px',fontSize:fontSize+'px',
+          minWidth:Math.min(width * block.width + 2, available)+'px',maxWidth:available+'px',
+          minHeight:height*block.height+'px'});
+        appendText(element, text);
         return element;
       }));
     }
