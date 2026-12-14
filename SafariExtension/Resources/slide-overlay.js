@@ -74,7 +74,7 @@
       });
     }
     const host = doc.createElement('div');
-    host.style.cssText = 'all:initial!important;position:fixed!important;display:none;pointer-events:none!important;z-index:2147483644!important;overflow:hidden!important';
+    host.style.cssText = 'all:initial!important;position:fixed!important;display:none!important;pointer-events:none!important;z-index:2147483644!important;overflow:hidden!important';
     host.setAttribute('lang', 'ja');
     const shadow = host.attachShadow({mode:'closed'});
     doc.documentElement.append(host);
@@ -86,7 +86,7 @@
       const native = doc.fullscreenElement || doc.webkitFullscreenElement ||
         video.webkitDisplayingFullscreen || ['fullscreen','picture-in-picture'].includes(video.webkitPresentationMode);
       if (!blocks.length || !intersectionVisible || !rect.width || !rect.height || native) {
-        host.style.display = 'none';
+        host.style.setProperty('display', 'none', 'important');
         return;
       }
       const style = frame.getComputedStyle(video);
@@ -105,7 +105,12 @@
         return remaining * (axis?.endsWith('%') ? Number.parseFloat(axis) / 100 : .5);
       };
       const x = offset(axes[0], rect.width - width), y = offset(axes[1], rect.height - height);
-      Object.assign(host.style, {display:'block',left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
+      // Match the importance of the host reset or the player geometry is lost.
+      host.style.setProperty('left', rect.left + 'px', 'important');
+      host.style.setProperty('top', rect.top + 'px', 'important');
+      host.style.setProperty('width', rect.width + 'px', 'important');
+      host.style.setProperty('height', rect.height + 'px', 'important');
+      host.style.setProperty('display', 'block', 'important');
       shadow.replaceChildren(...blocks.map(block => {
         const element = doc.createElement('span');
         element.textContent = block.text;

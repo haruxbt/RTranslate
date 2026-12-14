@@ -28,7 +28,7 @@ function fixture({readable = true} = {}) {
           return 'data:image/jpeg;base64,YWJj';
         }
       } : {
-        style:{}, setAttribute() {}, remove() { this.removed = true; },
+        style:{setProperty(name, value) { this[name] = value; }}, setAttribute() {}, remove() { this.removed = true; },
         attachShadow() { this.shadow = {replaceChildren(...children) { this.children = children; }}; return this.shadow; }
       };
     }
