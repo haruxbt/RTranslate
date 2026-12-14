@@ -80,9 +80,21 @@ actor SlideOCR {
             if abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.02 { return $0.boundingBox.midY > $1.boundingBox.midY }
             return $0.boundingBox.minX < $1.boundingBox.minX
         }
-        let lines = observations.prefix(40).compactMap { observation -> SlideTextRegion? in
-            guard let text = observation.topCandidates(1).first?.string, text.contains(where: \.isLetter) else { return nil }
-            return SlideTextRegion(text: text, bounds: observation.boundingBox)
+        let recognized = observations.prefix(40).compactMap { observation -> (String, String?, CGRect)? in
+            let candidates = observation.topCandidates(groupLines ? 3 : 1).map(\.string)
+            guard let text = candidates.first, text.contains(where: \.isLetter) else { return nil }
+            // Some typefaces make a capital I indistinguishable from a lower-case l.
+            // Only take the correction when Vision also recognized that alternative.
+            let ai = text.replacingOccurrences(of: #"\bAl\b"#, with: "AI", options: .regularExpression)
+            let alternative = ai != text && candidates.dropFirst().contains(ai) ? ai : nil
+            return (text, alternative, observation.boundingBox)
+        }
+        let technicalSlide = groupLines && recognized.contains { text, _, _ in
+            text.range(of: #"\b(cybersecurity|governance|artificial intelligence|machine learning|generative)\b"#,
+                       options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        let lines = recognized.map { text, alternative, bounds in
+            SlideTextRegion(text: technicalSlide ? (alternative ?? text) : text, bounds: bounds)
         }
         let regions = groupLines ? SlideTextRegion.group(lines) : lines
         return regions.enumerated().map { index, region in
