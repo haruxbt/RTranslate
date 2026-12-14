@@ -429,6 +429,11 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         let body = SlideTextRegion(text: "Ransom payments by quarter",
             bounds: CGRect(x: 0.05, y: 0.51, width: 0.20, height: 0.025))
         XCTAssertEqual(SlideTextRegion.group([body, first]).count, 2)
+        let upperCard = SlideTextRegion(text: first.text, bounds: first.bounds,
+            container: CGRect(x: 0.03, y: 0.54, width: 0.5, height: 0.12))
+        let lowerCard = SlideTextRegion(text: second.text, bounds: second.bounds,
+            container: CGRect(x: 0.03, y: 0.42, width: 0.5, height: 0.12))
+        XCTAssertEqual(SlideTextRegion.group([upperCard, lowerCard]).count, 2)
     }
 
 }

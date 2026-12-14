@@ -79,7 +79,7 @@
     const shadow = host.attachShadow({mode:'closed'});
     doc.documentElement.append(host);
     let waitStart = performance.now();
-    let blocks = [], stopped = false, timer, intersectionVisible = true;
+    let blocks = [], lastResponse = '', stopped = false, timer, intersectionVisible = true;
 
     const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja') : null;
     const particles = new Set(['は', 'が', 'を', 'に', 'へ', 'で', 'と', 'も', 'の']);
@@ -124,11 +124,18 @@
       host.style.setProperty('width', rect.width + 'px', 'important');
       host.style.setProperty('height', rect.height + 'px', 'important');
       host.style.setProperty('display', 'block', 'important');
-      shadow.replaceChildren(...blocks.map(block => {
+      const placements = [];
+      for (const block of blocks.toSorted((a,b) => a.y - b.y)) {
         const element = doc.createElement('span');
         const text = block.text.replace(/\s+/gu, ' ').trim();
-        const left = x + width * block.x;
-        const available = Math.max(0, rect.width - left - 2);
+        const box = block.box;
+        const left = Math.max(x + width * block.x, box ? x + width * box.left + 2 : 0);
+        const right = Math.min(rect.width, box ? x + width * box.right : Infinity,
+          Number.isFinite(block.nextColumn) ? x + width * block.nextColumn - 2 : Infinity);
+        const available = right - left - 2;
+        if (available <= 0) continue;
+        const top = Math.max(y + height * block.y, box ? y + height * box.top + 1 : 0);
+        const bottom = Math.min(rect.height, box ? y + height * box.bottom : Infinity) - 1;
         element.title = text;
         element.style.cssText = 'position:absolute;display:block;box-sizing:border-box;padding:0 2px;' +
           'width:max-content;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;' +
@@ -137,15 +144,34 @@
         // made from multiple lines. Source width only determines what to cover.
         const sourceLine = block.lineHeight > 0 && block.lineHeight <= block.height ? block.lineHeight : block.height;
         const fontSize = Math.max(8, Math.round(height * sourceLine / 2) * 2);
-        Object.assign(element.style, {left:left+'px',top:y+height*block.y+'px',fontSize:fontSize+'px',
+        Object.assign(element.style, {left:left+'px',top:top+'px',fontSize:fontSize+'px',
           minWidth:Math.min(width * block.width + 2, available)+'px',maxWidth:available+'px',
           minHeight:height*block.height+'px'});
         appendText(element, text);
-        return element;
-      }));
+        placements.push({element,box,top,bottom});
+      }
+      shadow.replaceChildren(...placements.map(({element}) => element));
+      const cardBottoms = new Map();
+      for (const {element,box,top,bottom} of placements) {
+        const card = box && box.right - box.left < .58
+          ? [box.left,box.top,box.right,box.bottom].join(',') : null;
+        const position = Math.max(top, cardBottoms.get(card) ?? top);
+        const remaining = bottom - position;
+        if (remaining < 1) { element.style.display = 'none'; continue; }
+        element.style.top = position + 'px';
+        element.style.minHeight = Math.min(Number.parseFloat(element.style.minHeight), remaining) + 'px';
+        element.style.maxHeight = remaining + 'px';
+        element.style.overflow = 'hidden';
+        if (card) cardBottoms.set(card, position + element.offsetHeight + 1);
+      }
     }
 
     function valid(block) {
+      if (block?.box) {
+        const {left,top,right,bottom} = block.box;
+        if (![left,top,right,bottom].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
+            left >= right || top >= bottom) delete block.box;
+      }
       return block && typeof block.text === 'string' && block.text.length > 0 &&
         [block.x,block.y,block.width,block.height].every(n => Number.isFinite(n) && n >= 0 && n <= 1);
     }
@@ -166,8 +192,12 @@
           const response = await api.runtime.sendMessage({type:'captureSlide',session,epoch,jpeg:first ?? snapshot()});
           first = null;
           if (!stopped && response?.ok && Array.isArray(response.blocks)) {
-            blocks = response.blocks.filter(valid);
-            render();
+            const paint = JSON.stringify(response.blocks);
+            if (paint !== lastResponse) {
+              lastResponse = paint;
+              blocks = response.blocks.filter(valid);
+              render();
+            }
           }
         }
       } catch (error) {

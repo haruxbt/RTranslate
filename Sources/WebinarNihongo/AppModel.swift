@@ -680,9 +680,20 @@ final class AppModel: ObservableObject {
             guard let text = block.japanese,
                   text.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(block.english) != .orderedSame
             else { return nil }
-            return ["id": block.id, "text": text, "x": block.bounds.minX,
-                    "y": 1 - block.bounds.maxY, "width": block.bounds.width, "height": block.bounds.height,
-                    "lineHeight": block.lineHeight]
+            var result: [String: Any] = ["id": block.id, "text": text, "x": block.bounds.minX,
+                "y": 1 - block.bounds.maxY, "width": block.bounds.width, "height": block.bounds.height,
+                "lineHeight": block.lineHeight]
+            if let box = block.container {
+                result["box"] = ["left": box.minX, "top": 1 - box.maxY, "right": box.maxX, "bottom": 1 - box.minY]
+            }
+            // OCR positions also define a safety stop when no border is visible
+            // between text columns. Include original text still awaiting translation.
+            let nearby = slides.lazy.filter {
+                $0.bounds.minX >= block.bounds.maxX + 0.006 &&
+                    min($0.bounds.maxY, block.bounds.maxY) > max($0.bounds.minY, block.bounds.minY)
+            }.map { $0.bounds.minX }
+            if let next = nearby.min() { result["nextColumn"] = next }
+            return result
         }
         let slideMessage: String
         if !blocks.isEmpty { slideMessage = "スライド翻訳を表示中" }

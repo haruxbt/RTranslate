@@ -5,15 +5,17 @@ public struct SlideTextRegion {
     public let text: String
     public let bounds: CGRect
     public let lineHeight: CGFloat
+    public let container: CGRect?
 
-    public init(text: String, bounds: CGRect) {
-        self.init(text: text, bounds: bounds, lineHeight: bounds.height)
+    public init(text: String, bounds: CGRect, container: CGRect? = nil) {
+        self.init(text: text, bounds: bounds, lineHeight: bounds.height, container: container)
     }
 
-    private init(text: String, bounds: CGRect, lineHeight: CGFloat) {
+    private init(text: String, bounds: CGRect, lineHeight: CGFloat, container: CGRect?) {
         self.text = text
         self.bounds = bounds
         self.lineHeight = lineHeight
+        self.container = container
     }
 
     // Vision coordinates start in the bottom left of the image.
@@ -36,7 +38,7 @@ public struct SlideTextRegion {
             let lineSizes = group.map(\.lineHeight).sorted()
             return Self(text: group.map(\.text).joined(separator: " "),
                         bounds: group.reduce(CGRect.null) { $0.union($1.bounds) },
-                        lineHeight: lineSizes[lineSizes.count / 2])
+                        lineHeight: lineSizes[lineSizes.count / 2], container: group.first?.container)
         }
     }
 
@@ -45,7 +47,7 @@ public struct SlideTextRegion {
         let b = next.bounds
         let gap = a.minY - b.maxY
         let height = max(a.height, b.height)
-        guard min(a.height, b.height) >= height * 0.77,
+        guard container == next.container, min(a.height, b.height) >= height * 0.77,
               gap >= -height * 0.12, gap <= height * 0.68,
               min(a.maxX, b.maxX) - max(a.minX, b.minX) >= min(a.width, b.width) * 0.65,
               abs(a.minX - b.minX) <= 0.018 || abs(a.midX - b.midX) <= 0.012 else { return false }

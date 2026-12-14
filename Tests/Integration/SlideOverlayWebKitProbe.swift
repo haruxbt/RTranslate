@@ -50,7 +50,13 @@ struct SlideOverlayWebKitProbe {
           window.browser = {runtime: {sendMessage: async () => ({
             ok: true, blocks: [
               {text: japanese, x: .05, y: .20, width: .04, height: .05},
-              {text: heading, x: .05, y: .36, width: .34, height: .13, lineHeight: .05}
+              {text: heading, x: .05, y: .36, width: .34, height: .13, lineHeight: .05},
+              {text: 'この訳文は長くてもカードの内側だけに表示します。'.repeat(2),
+                x: .10, y: .60, width: .18, height: .06,
+                box: {left:.08, top:.58, right:.34, bottom:.79}},
+              {text: '右のカード', x: .40, y: .60, width: .12, height: .06,
+                box: {left:.38, top:.58, right:.66, bottom:.79}}
+
             ]
           })}};
           \(source)
@@ -87,6 +93,15 @@ struct SlideOverlayWebKitProbe {
             range.selectNodeContents(element);
             return range;
           }
+          const leftCard = shadow.children[2];
+          const rightCard = shadow.children[3];
+          const leftBounds = leftCard.getBoundingClientRect();
+          const rightBounds = rightCard.getBoundingClientRect();
+          if (leftBounds.right > 20 + 800 * .34 || leftBounds.bottom > 10 + 450 * .79 ||
+              leftBounds.right >= rightBounds.left) {
+            throw Error('Translation crossed a card boundary');
+          }
+          if (leftCard.scrollHeight <= leftCard.clientHeight) throw Error('Card overflow case was not exercised');
           video.style.left = '40px';
           window.dispatchEvent(new Event('scroll'));
           assertGeometry(host, [40, 10, 800, 450]);
