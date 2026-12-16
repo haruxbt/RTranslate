@@ -50,7 +50,7 @@ struct SlideOverlayWebKitProbe {
           const heading = 'AIがサイバーセキュリティを根底から変えた';
           window.browser = {runtime: {sendMessage: async () => ({
             ok: true, blocks: [
-              {text: japanese, x: .05, y: .20, width: .04, height: .05},
+              {text: japanese, x: .05, y: .20, width: .04, height: .025},
               {text: heading, x: .05, y: .36, width: .34, height: .13, lineHeight: .05},
               {text: 'この訳文は長くてもカードの内側だけに表示します。'.repeat(10),
                 x: .10, y: .60, width: .18, height: .06,
@@ -81,12 +81,14 @@ struct SlideOverlayWebKitProbe {
           if (bounds.left !== 60 || bounds.top !== 100 || bounds.width <= 32) {
             throw Error('Agenda must extend past the original English width');
           }
-          if (getComputedStyle(title).fontSize !== getComputedStyle(block).fontSize) {
+          const bodySize = Number.parseFloat(getComputedStyle(block).fontSize);
+          const titleSize = Number.parseFloat(getComputedStyle(title).fontSize);
+          if (titleSize < bodySize * 1.7 || titleSize > bodySize * 2.3) {
             throw Error('A multi-line source must use its individual line height');
           }
           if (title.textContent !== heading) throw Error('The heading is incomplete');
           const line = docLine(title);
-          if (line.getBoundingClientRect().height > docLine(block).getBoundingClientRect().height * 1.5) {
+          if (line.getBoundingClientRect().height > docLine(block).getBoundingClientRect().height * titleSize/bodySize * 1.5) {
             throw Error('Japanese heading wrapped inside the English width');
           }
           function docLine(element) {

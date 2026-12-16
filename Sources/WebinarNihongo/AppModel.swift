@@ -128,6 +128,8 @@ final class AppModel: ObservableObject {
     private var browserSlideNeedsOCRReset = false
     private var browserSlideOCRError: String?
     private var browserSlideFailures = Set<String>()
+    private var browserSlideHeading = ""
+    private var browserSlideSpeech = ""
     private var gate = FinalRangeGate()
     private var generation = UUID()
     private var origin: Double?
@@ -603,14 +605,27 @@ final class AppModel: ObservableObject {
         slideTask = nil
         slides = []
         browserSlideFailures.removeAll()
+        browserSlideHeading = ""
+        browserSlideSpeech = ""
         browserSlideNeedsOCRReset = true
         browserSlideOCRError = nil
     }
 
-    private func updateBrowserSlide(_ blocks: [SlideBlock]) {
+    private func updateBrowserSlide(_ blocks: [SlideBlock], at position: Double?) {
+        let heading = blocks.filter { $0.bounds.midY > 0.65 }.max { $0.lineHeight < $1.lineHeight }?.english ?? ""
+        if heading != browserSlideHeading { browserSlideFailures.removeAll() }
+        browserSlideHeading = heading
+        browserSlideSpeech = ""
+        if let position {
+            let relevant = lines.reversed().lazy.filter { [sessionID] line in
+                guard line.sessionID == sessionID, let time = line.mediaStart else { return false }
+                return time <= position + 10 && (line.mediaEnd ?? time) >= position - 8
+            }.prefix(3).reversed()
+            browserSlideSpeech = relevant.map { $0.translationInput ?? $0.english }.joined(separator: " ")
+        }
         slides = blocks.map { block in
             var updated = block
-            updated.japanese = slideCache[backend + ":" + block.english]
+            updated.japanese = slideCache[browserSlideCacheKey(block.english)]
             return updated
         }
         browserSlideFailures.formIntersection(blocks.map(\.english))
@@ -628,27 +643,41 @@ final class AppModel: ObservableObject {
                   let block = slides.filter({
                       $0.japanese == nil && !browserSlideFailures.contains($0.english)
                   }).max(by: { $0.lineHeight < $1.lineHeight }) {
-                let key = backend + ":" + block.english
+                let key = browserSlideCacheKey(block.english)
                 do {
-                    plamo.glossary = listening.activeTerms(for: block.english)
                     let isBullet = block.english.hasPrefix("・ ")
                     let source = isBullet ? String(block.english.dropFirst(2)) : block.english
-                    let raw = try await translator.translate(source, context: "Presentation slide")
+                    let adjacent = block.container.map { box in
+                        slides.filter { $0.container == box && $0.english != block.english }.prefix(3).map(\.english)
+                    } ?? []
+                    let context = SlideTranslationText.context(heading: browserSlideHeading == source ? "" : browserSlideHeading,
+                        adjacent: adjacent, speech: browserSlideSpeech)
+                    let preferred = SlideTranslationText.terminology.filter {
+                        let pattern = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: $0.source) + #"(?![\p{L}\p{N}])"#
+                        return source.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+                    }
+                    plamo.glossary = Array((preferred + listening.activeTerms(for: source)).prefix(16))
+                    let raw = try await translator.translate(source, context: context)
                     let translated = isBullet ? "・" + raw.replacingOccurrences(
                         of: #"^\s*[・•&＆]\s*"#, with: "", options: .regularExpression
                     ) : raw
                     guard !Task.isCancelled, slideGeneration == version else { return }
                     if slideCache.count > 1000 { slideCache.removeAll() }
                     slideCache[key] = translated
+                    guard key == browserSlideCacheKey(block.english) else { continue }
                     for index in slides.indices where slides[index].english == block.english {
                         slides[index].japanese = translated
                     }
                 } catch {
                     guard !Task.isCancelled, slideGeneration == version else { return }
-                    browserSlideFailures.insert(block.english)
+                    if key == browserSlideCacheKey(block.english) { browserSlideFailures.insert(block.english) }
                 }
             }
         }
+    }
+
+    private func browserSlideCacheKey(_ text: String) -> String {
+        backend + ":slide:" + sessionID.uuidString + ":" + browserSlideHeading + "\n" + text
     }
 
     private func browserSlide(_ request: [String: Any]) throws -> [String: Any] {
@@ -663,6 +692,8 @@ final class AppModel: ObservableObject {
         if !browserSlideBusy {
             browserSlideBusy = true
             let token = generation
+            let rawPosition = request["mediaTime"] as? Double
+            let position = rawPosition.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? browserVideoPosition
             let reset = browserSlideNeedsOCRReset
             browserSlideNeedsOCRReset = false
             // Vision can take several seconds to load. Return the latest
@@ -674,7 +705,7 @@ final class AppModel: ObservableObject {
                     let event = try await browserOCR.detect(jpeg: jpeg)
                     guard generation == token, browserSlideEpoch == epoch else { return }
                     browserSlideOCRError = nil
-                    if case let .ready(blocks)? = event { updateBrowserSlide(blocks) }
+                    if case let .ready(blocks)? = event { updateBrowserSlide(blocks, at: position) }
                 } catch {
                     guard generation == token, browserSlideEpoch == epoch else { return }
                     browserSlideOCRError = "スライドの文字を認識できませんでした。"

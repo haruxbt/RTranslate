@@ -177,8 +177,11 @@
         element.style.cssText = 'position:absolute;display:block;box-sizing:border-box;padding:0 2px;' +
           'width:max-content;white-space:normal;overflow-wrap:anywhere;line-break:strict;' +
           'font:600 14px/1.13 system-ui,sans-serif;color:#181a22;background:#fff;border-radius:2px;';
-        // Use a common size for the entire slide, independent of OCR box heights.
-        const fontSize = Math.max(8, Math.round(height * .029));
+        // Use the original single-line height, even when the OCR block spans
+        // several lines. Keep a little extra room for Japanese glyphs and wrapping.
+        const sourceHeight = block.lineHeight > 0 && block.lineHeight <= block.height
+          ? block.lineHeight : Math.min(block.height, .029);
+        const fontSize = Math.max(8, Math.round(height * Math.min(.075, sourceHeight * .93)));
         Object.assign(element.style, {left:left+'px',top:top+'px',fontSize:fontSize+'px',
           minWidth:Math.min(width * block.width + 2, available)+'px',maxWidth:available+'px',
           minHeight:height*block.height+'px'});
@@ -224,7 +227,7 @@
           }
           if (stopped) return;
           waitStart = performance.now();
-          const response = await api.runtime.sendMessage({type:'captureSlide',session,epoch,jpeg:first ?? snapshot()});
+          const response = await api.runtime.sendMessage({type:'captureSlide',session,epoch,mediaTime:video.currentTime,jpeg:first ?? snapshot()});
           first = null;
           if (!stopped && response?.ok && Array.isArray(response.blocks)) {
             const paint = JSON.stringify(response.blocks);

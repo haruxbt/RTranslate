@@ -414,6 +414,14 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
     }
 
     func testSlideTextRegions() {
+        XCTAssertEqual(SlideTranslationText.correctAI("Al Governance and Al tools", technicalSlide: true), "AI Governance and AI tools")
+        XCTAssertEqual(SlideTranslationText.correctAI("Al Has Made It Possible to Bypass Typical Security Controls", technicalSlide: true),
+                       "AI Has Made It Possible to Bypass Typical Security Controls")
+        XCTAssertEqual(SlideTranslationText.correctAI("Al Green has made a contribution", technicalSlide: true),
+                       "Al Green has made a contribution")
+        XCTAssertEqual(SlideTranslationText.correctAI("Al has made it possible", technicalSlide: false), "Al has made it possible")
+        let context = SlideTranslationText.context(heading: "AI governance", adjacent: ["A payment requires approval"], speech: "Review by a person")
+        XCTAssertTrue(context.contains("A payment requires approval") && context.contains("Review by a person"))
         let testBounds = CGRect(x: 0.1, y: 0.5, width: 0.2, height: 0.06)
         XCTAssertFalse(SlideTextRegion(text: "& Allow", bounds: testBounds).hasMultipleWords)
         XCTAssertTrue(SlideTextRegion(text: "Allow this action", bounds: testBounds).hasMultipleWords)

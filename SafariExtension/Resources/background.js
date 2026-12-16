@@ -304,7 +304,7 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
             typeof request.jpeg!=='string' || request.jpeg.length>44000) throw new Error('対象外のスライドです。');
         const target=active;
         try {
-          const reply=await native('slideFrame',{session:target.session,epoch:request.epoch,jpeg:request.jpeg});
+          const reply=await native('slideFrame',{session:target.session,epoch:request.epoch,jpeg:request.jpeg,...(Number.isFinite(request.mediaTime) ? {mediaTime:request.mediaTime} : {})});
           if (active===target && target.slides) target.slideMessage=reply.slideMessage || '';
           return reply;
         } catch(error) {

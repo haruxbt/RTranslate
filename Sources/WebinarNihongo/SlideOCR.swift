@@ -106,9 +106,8 @@ actor SlideOCR {
             if abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.02 { return $0.boundingBox.midY > $1.boundingBox.midY }
             return $0.boundingBox.minX < $1.boundingBox.minX
         }
-        let recognized = observations.prefix(40).flatMap { observation -> [(String, String?, CGRect, CGRect?)] in
-            let candidates = observation.topCandidates(groupLines ? 3 : 1)
-            guard let candidate = candidates.first, candidate.string.contains(where: \.isLetter) else { return [] }
+        let recognized = observations.prefix(40).flatMap { observation -> [(String, CGRect, CGRect?)] in
+            guard let candidate = observation.topCandidates(1).first, candidate.string.contains(where: \.isLetter) else { return [] }
             let text = candidate.string
             let bounds = observation.boundingBox
             let container = box(for: bounds)
@@ -119,30 +118,28 @@ actor SlideOCR {
             if !narrower.isEmpty {
                 // Vision can join words across several cards into one text observation.
                 // Reconstruct the runs from word positions before grouping lines.
-                var runs: [(String, String?, CGRect, CGRect?)] = []
+                var runs: [(String, CGRect, CGRect?)] = []
                 for word in text.split(whereSeparator: \.isWhitespace) {
                     guard let range = try? candidate.boundingBox(for: word.startIndex..<word.endIndex) else { continue }
                     let location = range.boundingBox
                     let owner = box(for: location)
-                    if let last = runs.last, last.3 == owner {
-                        runs[runs.count - 1] = (last.0 + " " + word, nil, last.2.union(location), owner)
+                    if let last = runs.last, last.2 == owner {
+                        runs[runs.count - 1] = (last.0 + " " + word, last.1.union(location), owner)
                     } else {
-                        runs.append((String(word), nil, location, owner))
+                        runs.append((String(word), location, owner))
                     }
                 }
                 if runs.count > 1 { return runs.filter { $0.0.contains(where: \.isLetter) } }
             }
-            // Some typefaces make capital I indistinguishable from lower-case l.
-            let ai = text.replacingOccurrences(of: #"\bAl\b"#, with: "AI", options: .regularExpression)
-            let alternative = ai != text && candidates.dropFirst().contains { $0.string == ai } ? ai : nil
-            return [(text, alternative, bounds, container)]
+            return [(text, bounds, container)]
         }
         let technicalSlide = groupLines && recognized.contains { entry in
-            entry.0.range(of: #"\b(cybersecurity|governance|artificial intelligence|machine learning|generative)\b"#,
+            entry.0.range(of: #"\b(cybersecurity|governance|artificial intelligence|machine learning|generative|security controls|A[Il] tools?)\b"#,
                        options: [.regularExpression, .caseInsensitive]) != nil
         }
-        let lines = recognized.map { text, alternative, bounds, container in
-            SlideTextRegion(text: technicalSlide ? (alternative ?? text) : text, bounds: bounds, container: container)
+        let lines = recognized.map { text, bounds, container in
+            let source = groupLines ? SlideTranslationText.correctAI(text, technicalSlide: technicalSlide) : text
+            return SlideTextRegion(text: source, bounds: bounds, container: container)
         }
         // Embedded slides can be letterboxed beside the speaker. Prefer the
         // visible slide's bottom edge when a large panel contains most text.
@@ -155,7 +152,8 @@ actor SlideOCR {
             ? SlideTextRegion.group(lines.filter { $0.bounds.midY > footer && !$0.isActionLabel }).filter(\.hasMultipleWords)
             : lines
         return regions.enumerated().map { index, region in
-            SlideBlock(id: index + 1, english: groupLines ? region.translationSource : region.text, bounds: region.bounds, lineHeight: region.lineHeight, container: region.container)
+            let source = groupLines ? SlideTranslationText.correctAI(region.translationSource, technicalSlide: technicalSlide) : region.text
+            return SlideBlock(id: index + 1, english: source, bounds: region.bounds, lineHeight: region.lineHeight, container: region.container)
         }
     }
 }
