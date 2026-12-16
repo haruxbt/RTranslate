@@ -88,7 +88,7 @@ test('page mode defaults to Japanese translation and can still read original tex
  assert.equal(f.calls.filter(x=>x.type==='pageStart').at(-1).mode,'original');
 });
 
-test('slide translation has an independent switch with its own status',async()=>{
+test('slide translation has an independent switch',async()=>{
  const {get,calls}=await fixture(), slide=get('slide-toggle');
  assert.equal(slide.disabled,true);
  await get('translate').onclick();
@@ -96,10 +96,8 @@ test('slide translation has an independent switch with its own status',async()=>
  assert.equal(slide.attributes['aria-checked'],'false');
  await slide.onclick();
  assert.equal(slide.attributes['aria-checked'],'true');
- assert.equal(get('slide-status').textContent,'スライドを翻訳中…');
  await slide.onclick();
  assert.equal(slide.attributes['aria-checked'],'false');
- assert.equal(get('slide-status').hidden,true);
  assert.deepEqual(calls.filter(c=>c.type==='slideToggle').map(c=>c.enabled),[true,false]);
  assert.equal(get('timeline').attributes['aria-checked'],'true');
 });

@@ -65,7 +65,9 @@ async function status() {
   } catch {}
   if (!active) {
     let profile=null;try{profile=await mediaProfile();}catch{}
-    let assets;try{assets=await native('assetsStatus');}catch(error){assets={ready:false,message:error.message};}
+    let assets;
+    try { assets=await native('assetsStatus',{launch:false}); }
+    catch(error) { assets=error.retryable ? {} : {ready:false,message:error.message}; }
     return {ok:true,running:false,message:assets.ready===false?assets.message:message,assetReady:assets.ready,profile,host,timelineVisible,timelineFullscreen};
   }
   try {
@@ -349,7 +351,7 @@ api.runtime.onMessage.addListener((request,sender) => (async()=>{
         if(!['overview','dictionary','slides','models','history','support'].includes(request.page))throw new Error('設定項目を確認してください。');
         return native('openSettings',{page:request.page,...(typeof request.word==='string' && request.word.length<=64?{word:request.word}:{})});
       }
-      case 'playbackGet': return native('playbackGet');
+      case 'playbackGet': return native('playbackGet',{launch:false});
       case 'assetsStatus': return native('assetsStatus');
       case 'assetsPrepare': return native('assetsPrepare');
       case 'uninstallReview': return native('uninstallReview',{selection:request.selection});

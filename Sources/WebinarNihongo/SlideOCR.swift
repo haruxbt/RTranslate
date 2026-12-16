@@ -144,9 +144,18 @@ actor SlideOCR {
         let lines = recognized.map { text, alternative, bounds, container in
             SlideTextRegion(text: technicalSlide ? (alternative ?? text) : text, bounds: bounds, container: container)
         }
-        let regions = groupLines ? SlideTextRegion.group(lines) : lines
+        // Embedded slides can be letterboxed beside the speaker. Prefer the
+        // visible slide's bottom edge when a large panel contains most text.
+        let slide = boxes.last { box in
+            box.width > 0.5 && box.height > 0.45 &&
+                lines.filter { box.contains($0.bounds) }.count * 2 > lines.count
+        }
+        let footer = slide.map { $0.minY + $0.height * 0.08 } ?? 0.05
+        let regions = groupLines
+            ? SlideTextRegion.group(lines.filter { $0.bounds.midY > footer && !$0.isActionLabel }).filter(\.hasMultipleWords)
+            : lines
         return regions.enumerated().map { index, region in
-            SlideBlock(id: index + 1, english: region.text, bounds: region.bounds, lineHeight: region.lineHeight, container: region.container)
+            SlideBlock(id: index + 1, english: groupLines ? region.translationSource : region.text, bounds: region.bounds, lineHeight: region.lineHeight, container: region.container)
         }
     }
 }

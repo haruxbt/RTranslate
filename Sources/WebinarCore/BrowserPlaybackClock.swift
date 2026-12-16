@@ -23,8 +23,10 @@ public struct BrowserPlaybackClock {
         return position
     }
 
-    public static func isDue(_ mediaStart: Double?, at position: Double?) -> Bool {
+    public static let speechLead: Double = 5
+
+    public static func isDue(_ mediaStart: Double?, at position: Double?, lead: Double = 0) -> Bool {
         guard let mediaStart else { return true }
-        return position.map { $0 >= mediaStart } ?? false
+        return position.map { $0 + lead >= mediaStart } ?? false
     }
 }

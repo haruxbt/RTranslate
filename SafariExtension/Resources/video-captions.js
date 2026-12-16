@@ -2,7 +2,6 @@
   if (globalThis.__rTranslateVideoCaptionsV2) return;
   const api = globalThis.browser || globalThis.chrome;
   const tracks = new WeakMap();
-  const selections = new WeakMap();
   const styledRoots = new WeakSet();
   const captionID = 'rtranslate-caption';
   const captionWidth = 80;
@@ -34,12 +33,15 @@
     if (media.tagName !== 'VIDEO' || !media.addTextTrack || typeof VTTCue === 'undefined') return;
     const textTracks = media.textTracks;
     let track;
-    const otherCaptionsShowing = () => Array.from(textTracks ?? []).some(other =>
-      other !== track && (other.kind === 'subtitles' || other.kind === 'captions') && other.mode === 'showing');
+    const otherTracks = () => Array.from(textTracks ?? []).filter(other =>
+      other !== track && (other.kind === 'subtitles' || other.kind === 'captions'));
+    const otherCaptionsShowing = () => otherTracks().some(other => other.mode === 'showing');
+    const originalTracks = otherTracks().filter(other => other.mode === 'showing');
     try {
       track = tracks.get(media) ?? media.addTextTrack('subtitles', 'R翻訳 日本語', 'ja');
       tracks.set(media, track);
-      track.mode = selections.get(media) !== false && !otherCaptionsShowing() ? 'showing' : 'disabled';
+      for (const other of originalTracks) if (other !== track) other.mode = 'disabled';
+      track.mode = 'showing';
     } catch { return; }
     let inlineAvailable = true;
     try { styleCaptions(media); } catch { inlineAvailable = false; }
@@ -57,6 +59,51 @@
     const shadow = overlay.attachShadow({mode:'closed'});
     shadow.append(box);
     document.documentElement.append(overlay);
+
+    // A site may hide its own CC menu if it has no supplied caption tracks.
+    const controls = document.createElement('div');
+    controls.style.cssText = 'all:initial!important;position:fixed!important;z-index:2147483647!important;display:none!important';
+    const controlShadow = controls.attachShadow({mode:'closed'});
+    const cc = document.createElement('button');
+    cc.type = 'button';
+    cc.textContent = 'CC';
+    cc.setAttribute('aria-label', '字幕設定');
+    cc.setAttribute('aria-expanded', 'false');
+    cc.style.cssText = 'font:600 12px system-ui;color:white;background:#20242b;border:1px solid #aaa;border-radius:5px;padding:4px 8px;cursor:pointer';
+    const choices = document.createElement('select');
+    choices.setAttribute('aria-label', '字幕トラック');
+    choices.hidden = true;
+    choices.onchange = () => {
+      const available = [track, ...otherTracks()];
+      for (const [index, item] of available.entries()) {
+        item.mode = String(index) === choices.value ? 'showing' : 'disabled';
+      }
+      closeChoices();
+      render();
+    };
+    function closeChoices() {
+      choices.hidden = true;
+      cc.setAttribute('aria-expanded', 'false');
+    }
+    cc.onclick = () => {
+      if (!choices.hidden) { closeChoices(); return; }
+      const available = [track, ...otherTracks()];
+      const off = document.createElement('option');
+      off.value = '-1';
+      off.textContent = '字幕オフ';
+      choices.replaceChildren(off, ...available.map((item, index) => {
+        const option = document.createElement('option');
+        option.value = String(index);
+        option.textContent = item === track ? 'R翻訳 日本語' : item.label || item.language || '動画の字幕';
+        return option;
+      }));
+      choices.value = String(available.findIndex(item => item.mode === 'showing'));
+      choices.hidden = false;
+      cc.setAttribute('aria-expanded', 'true');
+      choices.focus();
+    };
+    controlShadow.append(cc, choices);
+    document.documentElement.append(controls);
 
     let stopped = false, timer, cursor = 0, historySession = '', speechCue;
     let lastPaint = '', lastGeometry = '', pageVisible = true;
@@ -137,8 +184,13 @@
     function render() {
       if (stopped) return;
       const presentation = media.webkitPresentationMode;
-      const native = Boolean(document.fullscreenElement || document.webkitFullscreenElement ||
-        media.webkitDisplayingFullscreen || presentation === 'fullscreen' || presentation === 'picture-in-picture');
+      let fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+      while (fullscreen?.shadowRoot?.fullscreenElement) fullscreen = fullscreen.shadowRoot.fullscreenElement;
+      const container = fullscreen && fullscreen !== media && fullscreen.contains?.(media) ? fullscreen : null;
+      const native = !container && Boolean(fullscreen || media.webkitDisplayingFullscreen ||
+        presentation === 'fullscreen' || presentation === 'picture-in-picture');
+      const parent = container || document.documentElement;
+      for (const host of [overlay, controls]) if (host.parentNode && host.parentNode !== parent) parent.append(host);
       const otherShowing = otherCaptionsShowing();
       if (otherShowing && track.mode === 'showing') track.mode = 'disabled';
       const selected = track.mode === 'showing';
@@ -147,6 +199,10 @@
       const active = followsSpeech ? speechCue : cues.find(cue => cue.startTime <= time && time < cue.endTime);
       const text = sources.get(active) || '';
       const video = media.getBoundingClientRect();
+      const showControls = !native && pageVisible && video.width > 0 && video.height > 0;
+      controls.style.setProperty('display', showControls ? 'block' : 'none', 'important');
+      controls.style.setProperty('top', Math.max(0, (video.top ?? 0) + 8) + 'px', 'important');
+      controls.style.setProperty('right', Math.max(8, (frame.innerWidth ?? video.width) - (video.right ?? video.width) + 8) + 'px', 'important');
       if (!text || native || !inlineAvailable || !selected || !pageVisible || !video.width || !video.height) {
         overlay.style.setProperty('display', 'none', 'important');
         return;
@@ -256,9 +312,10 @@
     return () => {
       stopped = true;
       clearTimeout(timer);
-      selections.set(media, track.mode === 'showing' && !otherCaptionsShowing());
+      const restoreOriginal = track.mode === 'showing';
       clear();
       track.mode = 'disabled';
+      if (restoreOriginal) for (const other of originalTracks) if (other !== track) other.mode = 'showing';
       track.removeEventListener('cuechange', render);
       for (const event of trackEvents) textTracks?.removeEventListener(event, render);
       for (const event of mediaEvents) media.removeEventListener(event, render);
@@ -267,6 +324,7 @@
       resize?.disconnect();
       intersection?.disconnect();
       overlay.remove();
+      controls.remove();
     };
   };
 })();

@@ -17,7 +17,8 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                 let result = try await send(body)
                 respond(result, to: context)
             } catch {
-                if command == "start" || command == "pageStart" || command == "preview" || command == "assetsStatus" || command == "openSettings" || command == "playbackGet" {
+                if message["launch"] as? Bool != false,
+                   ["start", "pageStart", "preview", "assetsStatus", "openSettings", "playbackGet"].contains(command) {
                     // User initiated start: open the containing app without a new UI window.
                     let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
                     let configuration = NSWorkspace.OpenConfiguration(); configuration.activates = false; configuration.arguments = ["--extension-service"]

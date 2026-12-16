@@ -150,6 +150,10 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         XCTAssertFalse(PageReading.containsUntranslatedProse("OpenAI APIを使用します。"))
     }
     func testBrowserPlaybackClockAndGrouping() {
+        XCTAssertFalse(BrowserPlaybackClock.isDue(60, at: 54.99, lead: BrowserPlaybackClock.speechLead))
+        XCTAssertTrue(BrowserPlaybackClock.isDue(60, at: 55, lead: BrowserPlaybackClock.speechLead))
+        XCTAssertFalse(BrowserPlaybackClock.isDue(60, at: nil, lead: BrowserPlaybackClock.speechLead))
+        XCTAssertFalse(BrowserPlaybackClock.isDue(60, at: 55))
         var assembler = ListeningAssembler()
         XCTAssertTrue(assembler.append("We use multifactor authentication.", audioEnd: 10, mediaStart: 56, mediaEnd: 57, at: 100).isEmpty)
         XCTAssertTrue(assembler.append("That is a requirement.", audioEnd: 11, mediaStart: 58, mediaEnd: 60, at: 101).isEmpty)
@@ -410,6 +414,10 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
     }
 
     func testSlideTextRegions() {
+        let testBounds = CGRect(x: 0.1, y: 0.5, width: 0.2, height: 0.06)
+        XCTAssertFalse(SlideTextRegion(text: "& Allow", bounds: testBounds).hasMultipleWords)
+        XCTAssertTrue(SlideTextRegion(text: "Allow this action", bounds: testBounds).hasMultipleWords)
+        XCTAssertEqual(SlideTextRegion(text: "& How it works", bounds: testBounds).translationSource, "・ How it works")
         let first = SlideTextRegion(text: "AI Has Upended",
             bounds: CGRect(x: 0.05, y: 0.55, width: 0.41, height: 0.071))
         let second = SlideTextRegion(text: "Cybersecurity",

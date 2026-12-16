@@ -10,7 +10,7 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   const calls = [];
   const cueEvents = new Map();
   const trackEvents = new Map();
-  const english = {kind: 'captions', mode: 'disabled'};
+  const english = {kind: 'captions', mode: 'showing'};
   const track = {
     mode: 'disabled',
     get activeCues() { return this.mode === 'disabled' ? null : cues.filter(cue => cue.startTime <= 5 && cue.endTime > 5); },
@@ -34,7 +34,8 @@ test('Japanese cues are ready before playback and removed when the capture ends'
         elements.set(this.id, shadow);
         return shadow;
       },
-      append(child) { this.children.push(child); },
+      append(...children) { this.children.push(...children); },
+      focus() {},
       replaceChildren(...children) { this.children = children; },
       remove() { hostElements.splice(hostElements.indexOf(this), 1); }
     };
@@ -82,6 +83,20 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   vm.runInNewContext(source, context);
 
   const stop = context.__rTranslateVideoCaptionsV2(selectedVideo, 'capture');
+  assert.equal(track.mode, 'showing');
+  assert.equal(english.mode, 'disabled');
+  const [cc, captionChoices] = elements.get(undefined).children;
+  assert.equal(cc.textContent, 'CC');
+  assert.equal(captionChoices.hidden, true);
+  cc.onclick();
+  assert.deepEqual(captionChoices.children.map(option => option.textContent), ['字幕オフ', 'R翻訳 日本語', '動画の字幕']);
+  captionChoices.value = '1';
+  captionChoices.onchange();
+  assert.equal(track.mode, 'disabled');
+  assert.equal(english.mode, 'showing');
+  cc.onclick();
+  captionChoices.value = '0';
+  captionChoices.onchange();
   assert.equal(track.mode, 'showing');
   assert.match(root.adoptedStyleSheets[0].text, /video::cue\(#rtranslate-caption\) \{ line-height: 1\.1; white-space: pre-line;/);
   assert.match(root.adoptedStyleSheets[0].text, /video::cue\(\.rtranslate-caption\) \{ font-size: 0\.6em; \}/);
@@ -206,6 +221,6 @@ test('Japanese cues are ready before playback and removed when the capture ends'
   assert.equal(trackEvents.size, 0);
   assert.deepEqual(cues, []);
   const stopAgain = context.__rTranslateVideoCaptionsV2(selectedVideo, 'second capture');
-  assert.equal(track.mode, 'disabled');
+  assert.equal(track.mode, 'showing');
   stopAgain();
 });

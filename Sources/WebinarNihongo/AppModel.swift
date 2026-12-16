@@ -631,7 +631,12 @@ final class AppModel: ObservableObject {
                 let key = backend + ":" + block.english
                 do {
                     plamo.glossary = listening.activeTerms(for: block.english)
-                    let translated = try await translator.translate(block.english, context: "Presentation slide")
+                    let isBullet = block.english.hasPrefix("・ ")
+                    let source = isBullet ? String(block.english.dropFirst(2)) : block.english
+                    let raw = try await translator.translate(source, context: "Presentation slide")
+                    let translated = isBullet ? "・" + raw.replacingOccurrences(
+                        of: #"^\s*[・•&＆]\s*"#, with: "", options: .regularExpression
+                    ) : raw
                     guard !Task.isCancelled, slideGeneration == version else { return }
                     if slideCache.count > 1000 { slideCache.removeAll() }
                     slideCache[key] = translated

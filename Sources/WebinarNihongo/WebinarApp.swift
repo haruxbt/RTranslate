@@ -16,11 +16,8 @@ struct WebinarApp: App {
         }.defaultLaunchBehavior(CommandLine.arguments.contains("--extension-service") ? .suppressed : .presented)
             .defaultPosition(.topTrailing).defaultSize(width: 400, height: 820)
             .windowResizability(.contentSize)
+            .restorationBehavior(.disabled)
             .commands { AppCommands(model: model) }
-        Window("翻訳タイムライン", id: "captions") {
-            TimelineView(model: model)
-        }.defaultPosition(.topTrailing).defaultSize(width: 400, height: 820)
-            .windowResizability(.contentSize)
         Window("\(displayAppName) - 設定", id: "preferences") {
             AppSettings(model: model).frame(width: 780, height: 740)
                 .translationTask(model.translationConfig) { session in await model.translationPrepared(session) }

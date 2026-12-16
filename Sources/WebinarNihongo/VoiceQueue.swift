@@ -140,7 +140,7 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
         guard let player else { return }
         // A delayed clock update can hold the next passage. An already-started
         // passage only pauses for a reported pause or stall in the original video.
-        guard !videoPaused, announcedPlayback || videoEnded || BrowserPlaybackClock.isDue(job.mediaStart, at: videoPosition) else {
+        guard !videoPaused, announcedPlayback || videoEnded || BrowserPlaybackClock.isDue(job.mediaStart, at: videoPosition, lead: BrowserPlaybackClock.speechLead) else {
             player.pause()
             return
         }
@@ -166,7 +166,7 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
     }
     private func playNext() {
         guard enabled, !videoPaused, current == nil, let first = queue.first,
-              videoEnded || BrowserPlaybackClock.isDue(first.mediaStart, at: videoPosition) else { return }
+              videoEnded || BrowserPlaybackClock.isDue(first.mediaStart, at: videoPosition, lead: BrowserPlaybackClock.speechLead) else { return }
         let job = queue.removeFirst(); current = job; waiting = queue.count
         let queuedSeconds = queue.reduce(0.0) { $0 + SpeechPacing.estimatedSeconds(speechText($1.text), base: speed) }
         effectiveSpeed = job.mediaStart == nil

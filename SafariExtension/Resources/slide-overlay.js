@@ -81,24 +81,61 @@
     let waitStart = performance.now();
     let blocks = [], lastResponse = '', stopped = false, timer, intersectionVisible = true;
 
-    const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja') : null;
-    const particles = new Set(['は', 'が', 'を', 'に', 'へ', 'で', 'と', 'も', 'の']);
-    function appendText(element, text) {
-      // Natural width is preferred. These break points are used only near
-      // the edge of the video, after punctuation, spaces or Japanese particles.
-      for (const {segment} of segmenter?.segment(text) ?? [{segment:text}]) {
-        element.append(doc.createTextNode(segment));
-        if (particles.has(segment) || /[、。，；!?！？\s]$/.test(segment)) {
-          element.append(doc.createElement('wbr'));
+    let fullscreenControl, fullscreenStyle, fullscreenTarget;
+    const player = video.parentElement;
+    if (player && player !== doc.body && (player.requestFullscreen || player.webkitRequestFullscreen)) {
+      fullscreenControl = doc.createElement('button');
+      fullscreenControl.type = 'button';
+      fullscreenControl.textContent = 'スライド付き全画面';
+      fullscreenControl.style.cssText = 'all:initial!important;position:fixed!important;z-index:2147483647!important;' +
+        'display:none!important;font:600 12px system-ui!important;color:white!important;background:#20242b!important;' +
+        'border:1px solid #aaa!important;border-radius:5px!important;padding:4px 8px!important;cursor:pointer!important';
+      fullscreenControl.onclick = async () => {
+        const active = doc.fullscreenElement || doc.webkitFullscreenElement;
+        if (active) {
+          await (doc.exitFullscreen || doc.webkitExitFullscreen)?.call(doc);
+          return;
         }
-      }
+        fullscreenTarget = player;
+        try {
+          await (player.requestFullscreen || player.webkitRequestFullscreen).call(player);
+        } catch {
+          fullscreenTarget = null;
+          fullscreenControl.textContent = '全画面を開けません';
+        }
+      };
+      fullscreenStyle = doc.createElement('style');
+      fullscreenStyle.textContent = 'video[data-rtranslate-slide-fullscreen]{position:fixed!important;inset:0!important;' +
+        'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
+        'margin:0!important;object-fit:contain!important;background:black!important}';
+      const root = video.getRootNode();
+      (root.head || root).append(fullscreenStyle);
+      doc.documentElement.append(fullscreenControl);
     }
 
     function render() {
+      let fullscreen = doc.fullscreenElement || doc.webkitFullscreenElement;
+      while (fullscreen?.shadowRoot?.fullscreenElement) fullscreen = fullscreen.shadowRoot.fullscreenElement;
+      const container = fullscreen && fullscreen !== video && fullscreen.contains?.(video) ? fullscreen : null;
+      const native = !container && Boolean(fullscreen || video.webkitDisplayingFullscreen ||
+        ['fullscreen','picture-in-picture'].includes(video.webkitPresentationMode));
+      if (fullscreenTarget) {
+        if (container === fullscreenTarget) video.setAttribute('data-rtranslate-slide-fullscreen', '');
+        else video.removeAttribute('data-rtranslate-slide-fullscreen');
+      }
+      const parent = container || doc.documentElement;
+      for (const element of [host, fullscreenControl]) {
+        if (element?.parentNode && element.parentNode !== parent) parent.append(element);
+      }
       const rect = video.getBoundingClientRect();
-      const native = doc.fullscreenElement || doc.webkitFullscreenElement ||
-        video.webkitDisplayingFullscreen || ['fullscreen','picture-in-picture'].includes(video.webkitPresentationMode);
-      if (!blocks.length || !intersectionVisible || !rect.width || !rect.height || native) {
+      const visible = intersectionVisible && rect.width > 0 && rect.height > 0 && !native;
+      if (fullscreenControl) {
+        fullscreenControl.style.setProperty('display', visible ? 'block' : 'none', 'important');
+        fullscreenControl.style.setProperty('left', Math.max(8,rect.left + 8)+'px', 'important');
+        fullscreenControl.style.setProperty('top', Math.max(8,rect.top + 8)+'px', 'important');
+        fullscreenControl.textContent = container ? '全画面を終了' : 'スライド付き全画面';
+      }
+      if (!blocks.length || !visible) {
         host.style.setProperty('display', 'none', 'important');
         return;
       }
@@ -138,16 +175,14 @@
         const bottom = Math.min(rect.height, box ? y + height * box.bottom : Infinity) - 1;
         element.title = text;
         element.style.cssText = 'position:absolute;display:block;box-sizing:border-box;padding:0 2px;' +
-          'width:max-content;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;' +
+          'width:max-content;white-space:normal;overflow-wrap:anywhere;line-break:strict;' +
           'font:600 14px/1.13 system-ui,sans-serif;color:#181a22;background:#fff;border-radius:2px;';
-        // The height of a source line determines type size, even for a heading
-        // made from multiple lines. Source width only determines what to cover.
-        const sourceLine = block.lineHeight > 0 && block.lineHeight <= block.height ? block.lineHeight : block.height;
-        const fontSize = Math.max(8, Math.round(height * sourceLine / 2) * 2);
+        // Use a common size for the entire slide, independent of OCR box heights.
+        const fontSize = Math.max(8, Math.round(height * .029));
         Object.assign(element.style, {left:left+'px',top:top+'px',fontSize:fontSize+'px',
           minWidth:Math.min(width * block.width + 2, available)+'px',maxWidth:available+'px',
           minHeight:height*block.height+'px'});
-        appendText(element, text);
+        element.textContent = text;
         placements.push({element,box,top,bottom});
       }
       shadow.replaceChildren(...placements.map(({element}) => element));
@@ -208,9 +243,10 @@
       finally { if (!stopped) timer = setTimeout(poll, 1800); }
     }
 
-    const events = ['fullscreenchange','webkitfullscreenchange','webkitpresentationmodechanged','loadedmetadata'];
+    const events = ['fullscreenchange','webkitfullscreenchange','webkitpresentationmodechanged','webkitbeginfullscreen','webkitendfullscreen','loadedmetadata'];
     for (const name of events) video.addEventListener(name, render);
     doc.addEventListener('fullscreenchange', render);
+    doc.addEventListener('webkitfullscreenchange', render);
     frame.addEventListener('resize', render);
     frame.addEventListener('scroll', render, {capture:true,passive:true});
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(render) : null;
@@ -228,6 +264,7 @@
       clearTimeout(timer);
       for (const name of events) video.removeEventListener(name, render);
       doc.removeEventListener('fullscreenchange', render);
+      doc.removeEventListener('webkitfullscreenchange', render);
       frame.removeEventListener('resize', render);
       frame.removeEventListener('scroll', render, true);
       resize?.disconnect();
@@ -237,9 +274,13 @@
         captureVideo.load();
         captureHost.remove();
       }
+      if (fullscreenTarget) video.removeAttribute('data-rtranslate-slide-fullscreen');
+      fullscreenStyle?.remove();
+      fullscreenControl?.remove();
       host.remove();
     }
 
+    render();
     void poll();
     return stop;
   };

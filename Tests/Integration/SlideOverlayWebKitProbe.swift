@@ -24,7 +24,7 @@ struct SlideOverlayWebKitProbe {
         let source = try String(contentsOfFile: "SafariExtension/Resources/slide-overlay.js", encoding: .utf8)
         view.loadHTMLString("""
           <!doctype html><style>body{margin:0}video{position:absolute;left:20px;top:10px;width:800px;height:450px;object-fit:contain}</style>
-          <video muted></video>
+          <div id="player"><video muted></video></div>
           """, baseURL: nil)
         for _ in 0..<100 where !navigation.finished { try await Task.sleep(for: .milliseconds(30)) }
         precondition(navigation.finished)
@@ -41,8 +41,9 @@ struct SlideOverlayWebKitProbe {
           let shadow;
           const attachShadow = Element.prototype.attachShadow;
           Element.prototype.attachShadow = function(options) {
-            shadow = attachShadow.call(this, options);
-            return shadow;
+            const root = attachShadow.call(this, options);
+            if (this.lang === 'ja') shadow = root;
+            return root;
           };
           const english = 'Agenda';
           const japanese = 'アジェンダ';
@@ -51,7 +52,7 @@ struct SlideOverlayWebKitProbe {
             ok: true, blocks: [
               {text: japanese, x: .05, y: .20, width: .04, height: .05},
               {text: heading, x: .05, y: .36, width: .34, height: .13, lineHeight: .05},
-              {text: 'この訳文は長くてもカードの内側だけに表示します。'.repeat(2),
+              {text: 'この訳文は長くてもカードの内側だけに表示します。'.repeat(10),
                 x: .10, y: .60, width: .18, height: .06,
                 box: {left:.08, top:.58, right:.34, bottom:.79}},
               {text: '右のカード', x: .40, y: .60, width: .12, height: .06,
@@ -105,9 +106,18 @@ struct SlideOverlayWebKitProbe {
           video.style.left = '40px';
           window.dispatchEvent(new Event('scroll'));
           assertGeometry(host, [40, 10, 800, 450]);
+          const player = document.getElementById('player');
+          Object.defineProperty(document, 'fullscreenElement', {configurable:true,value:player});
+          document.dispatchEvent(new Event('fullscreenchange'));
+          if (host.parentNode !== player || getComputedStyle(host).display !== 'block') {
+            throw Error('Overlay was not moved inside the fullscreen player');
+          }
+          Object.defineProperty(document, 'fullscreenElement', {configurable:true,value:null});
+          document.dispatchEvent(new Event('fullscreenchange'));
+          if (host.parentNode !== document.documentElement) throw Error('Overlay did not return on exit');
           Object.defineProperty(video, 'webkitPresentationMode', {value: 'fullscreen'});
           video.dispatchEvent(new Event('webkitpresentationmodechanged'));
-          if (getComputedStyle(host).display !== 'none') throw Error('Overlay remains visible in fullscreen');
+          if (getComputedStyle(host).display !== 'none') throw Error('Overlay remained visible in native video-only fullscreen');
           stop();
           if (host.isConnected) throw Error('Overlay remains mounted after switching off');
           return 'PASS: Japanese overlay has visible video-aligned geometry in WebKit, follows movement, and clears.';

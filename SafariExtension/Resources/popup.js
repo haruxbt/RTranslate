@@ -73,8 +73,6 @@ async function send(type,extra={}){const r=await api.runtime.sendMessage({type,.
 function display(value){state=value;
   $('slide-toggle').setAttribute('aria-checked',String(value.slides===true));
   $('slide-toggle').disabled=value.slideAvailable!==true;
-  $('slide-status').textContent=value.slideMessage || '';
-  $('slide-status').hidden=!value.slideMessage;
   const running=Boolean(value.running||value.preparing);document.body.dataset.running=String(running);document.body.dataset.error=String(Boolean(value.error));$('site').textContent=value.host||'現在のタブ';$('storage-notice').textContent=value.storageNotice||'';$('status').textContent=value.error||(value.timelineFullscreen?'タイムラインを見るには、動画の全画面表示を終了してください。':'')||value.message||(running?'翻訳中':'開始できます');$('translate').disabled=busy||(!running&&value.assetReady===false);$('translate-label').textContent=running?'翻訳停止':'翻訳開始';$('translate-symbol').className=running?'pause':'play';$('translate').setAttribute('aria-label',running?'翻訳停止':'翻訳開始');$('voice').disabled=!running;$('voice').setAttribute('aria-checked',String(running&&Boolean(value.voiceEnabled)));$('timeline').setAttribute('aria-checked',String(Boolean(value.timelineVisible)));}
 async function refresh(){if(tabMode==='page'){await refreshPage();return;}if(busy)return;try{display(await send('status'));}catch(e){display({...state,error:e.message});}}
 async function action(type,extra={}){if(busy)return;busy=true;$('translate').disabled=true;try{display(await send(type,extra));}catch(e){display({...state,error:e.message});}finally{busy=false;$('translate').disabled=!state.running&&!state.preparing&&state.assetReady===false;}}
