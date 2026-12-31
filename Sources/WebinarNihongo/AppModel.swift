@@ -442,13 +442,22 @@ final class AppModel: ObservableObject {
         line.studyVideo = studyArchive.video(for: sessionID)
         let recent = lines.suffix(2).filter { $0.sessionID == sessionID }.map(\.english).joined(separator: " ")
         let corrected = ListeningText.correctSecurityTerms(unit.english, context: String(recent.suffix(600)))
-        line.translationInput = ListeningText.english(corrected, smooth: listening.smooth, corrections: [])
-        line.skipTranslation = line.translationInput?.isEmpty == true
+        var input = ListeningText.english(corrected, smooth: listening.smooth, corrections: [])
+        if listening.smooth {
+            input = SpeechRepetition.removeEnglishEchoes(input)
+            if let previous = lines.suffix(8).last(where: { $0.sessionID == sessionID && $0.skipTranslation != true }),
+               let start = unit.mediaStart, let end = previous.mediaEnd, (-0.5...2.5).contains(start - end) {
+                input = SpeechRepetition.removeBoundaryEcho(input, after: previous.translationInput ?? previous.english)
+            }
+            if input.isEmpty && !corrected.isEmpty { line.note = "重複または相づちのため読み上げ省略（原文は保存）" }
+        }
+        line.translationInput = input
+        line.skipTranslation = input.isEmpty
         return line
     }
     private func addUnit(_ unit: ListeningUnit, enqueue: Bool = true) {
         var line = makeLine(unit)
-        if line.skipTranslation == true { line.note = "相づち・フィラーのみのため読み上げ省略（原文は保存）" }
+        if line.skipTranslation == true && line.note == "翻訳待ち" { line.note = "相づち・フィラーのみのため読み上げ省略（原文は保存）" }
         else if !enqueue { line.note = "停止：未翻訳・原文を保存" }
         lines.append(line)
         studyArchive.record(line)
@@ -487,7 +496,8 @@ final class AppModel: ObservableObject {
                 do {
                     let rawJapanese = try await translator.translate(input, context: context)
                     guard generation == token, !Task.isCancelled else { return }
-                    let polished = ListeningText.japanese(rawJapanese, smooth: listening.smooth)
+                    let cleaned = ListeningText.japanese(rawJapanese, smooth: listening.smooth)
+                    let polished = listening.smooth ? SpeechRepetition.removeJapaneseEchoes(cleaned) : cleaned
                     let japanese = polished.isEmpty ? rawJapanese : polished
                     lines[index].originalJapanese = rawJapanese == japanese ? nil : rawJapanese
                     lines[index].japanese = japanese; lines[index].translatedAt = ProcessInfo.processInfo.systemUptime

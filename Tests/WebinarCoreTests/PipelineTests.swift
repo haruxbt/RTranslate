@@ -23,6 +23,7 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         checks.testZeroDayTerminology()
         checks.testLegacyHistoryDecodes()
         checks.testJapanesePolish()
+        checks.testSpeechRepetition()
         checks.testHistoryCalendarExpiration()
         checks.testLegacyHistoryMigrationIsStable()
         checks.testHistoryRetentionRoundTrip()
@@ -450,6 +451,20 @@ func XCTAssertEqual<T: Equatable>(_ a: T, _ b: T) { precondition(a == b) }
         let lowerCard = SlideTextRegion(text: second.text, bounds: second.bounds,
             container: CGRect(x: 0.03, y: 0.42, width: 0.5, height: 0.12))
         XCTAssertEqual(SlideTextRegion.group([upperCard, lowerCard]).count, 2)
+    }
+
+    func testSpeechRepetition() {
+        let first = "Keep the test files in this folder."
+        let unique = "That lets everyone compare the figures before drafting a new report and sharing it with the wider team."
+        XCTAssertEqual(SpeechRepetition.removeEnglishEchoes(first + " " + unique + " " + first), first + " " + unique)
+        XCTAssertEqual(SpeechRepetition.removeBoundaryEcho(first + " Keep the explanation.", after: first), "Keep the explanation.")
+        XCTAssertEqual(SpeechRepetition.removeBoundaryEcho(first, after: first), "")
+        XCTAssertEqual(SpeechRepetition.removeBoundaryEcho("We should look at these results, but not by default.",
+            after: "We should look at these results."), "We should look at these results, but not by default.")
+        XCTAssertEqual(SpeechRepetition.removeEnglishEchoes("We should look at the report. We should look at the chart."),
+            "We should look at the report. We should look at the chart.")
+        XCTAssertEqual(SpeechRepetition.removeJapaneseEchoes("報告書は共有フォルダに保存します。次へ進みます。報告書は共有フォルダに保存します。"),
+            "報告書は共有フォルダに保存します。次へ進みます。")
     }
 
 }

@@ -169,9 +169,9 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
               videoEnded || BrowserPlaybackClock.isDue(first.mediaStart, at: videoPosition, lead: BrowserPlaybackClock.speechLead) else { return }
         let job = queue.removeFirst(); current = job; waiting = queue.count
         let queuedSeconds = queue.reduce(0.0) { $0 + SpeechPacing.estimatedSeconds(speechText($1.text), base: speed) }
-        effectiveSpeed = job.mediaStart == nil
-            ? SpeechPacing.speed(base: speed, queuedSeconds: queuedSeconds, automatic: autoSpeed, accelerated: &accelerated)
-            : speed
+        let delay = job.mediaStart.map { start in max(0, (videoPosition ?? start) - start) }
+        effectiveSpeed = SpeechPacing.speed(base: speed, queuedSeconds: delay ?? queuedSeconds,
+            automatic: autoSpeed, accelerated: &accelerated)
         announcedPlayback = false
         let spoken = speechText(job.text)
         player?.stop(); player = nil; previewSynthesizer.stopSpeaking(at: .immediate)
@@ -217,9 +217,9 @@ final class VoiceQueue: NSObject, ObservableObject, AVSpeechSynthesizerDelegate,
         var remaining = durations.reduce(0, +)
         let requests = queue.prefix(queue.first?.mediaStart == nil ? 5 : 16).enumerated().map { index, job in
             remaining -= durations[index]
-            let pace = job.mediaStart == nil
-                ? SpeechPacing.speed(base: speed, queuedSeconds: remaining, automatic: autoSpeed, accelerated: &predictedAcceleration)
-                : speed
+            let delay = job.mediaStart.map { start in max(0, (videoPosition ?? start) - start) }
+            let pace = SpeechPacing.speed(base: speed, queuedSeconds: delay ?? remaining,
+                automatic: autoSpeed, accelerated: &predictedAcceleration)
             return request(for: job, speed: pace)
         }
         audioBuffer.updateAhead(requests)
